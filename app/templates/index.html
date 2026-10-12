@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#f6f7fb">
+    <meta name="description" content="ChurnGuard customer churn prediction and model analytics.">
+
+    <title>ChurnGuard — Customer Intelligence</title>
+
+    <script>
+        try {
+            const savedTheme = localStorage.getItem("churnguard-theme");
+
+            if (savedTheme === "dark" || savedTheme === "light") {
+                document.documentElement.dataset.theme = savedTheme;
+            }
+        } catch (error) {
+            // Use the default theme if storage is unavailable.
+        }
+    </script>
+
+    <style>
+        @keyframes cg-fade-up {
+            from {
+                opacity: 0;
+                transform: translateY(14px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        @keyframes cg-soft-pulse {
+            0%, 100% {
+                box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+            }
+
+            50% {
+                box-shadow: 0 0 0 5px rgba(99, 102, 241, 0.08);
+            }
+        }
+
+        .topbar {
+            animation: cg-fade-up 0.45s ease both;
+        }
+
+        .welcome-banner {
+            animation: cg-fade-up 0.6s ease both;
+        }
+
+        .section-block {
+            animation: cg-fade-up 0.65s ease both;
+        }
+
+        .metric-card {
+            animation: cg-fade-up 0.55s ease both;
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .metric-card:nth-child(2) {
+            animation-delay: 0.06s;
+        }
+
+        .metric-card:nth-child(3) {
+            animation-delay: 0.12s;
+        }
+
+        .metric-card:nth-child(4) {
+            animation-delay: 0.18s;
+        }
+
+        .metric-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+        }
+
+        .primary-link,
+        .primary-button,
+        .secondary-button,
+        .text-button,
+        .theme-toggle {
+            transition: transform 0.18s ease,
+                box-shadow 0.18s ease,
+                opacity 0.18s ease;
+        }
+
+        .primary-link:hover,
+        .primary-button:hover,
+        .secondary-button:hover,
+        .text-button:hover,
+        .theme-toggle:hover {
+            transform: translateY(-2px);
+        }
+
+        .prediction-result:not([hidden]) {
+            animation: cg-fade-up 0.35s ease both;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                scroll-behavior: auto !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
+    </style>
+
+    <link rel="stylesheet" href="/static/css/style.css">
+    <script src="/static/js/app.js" defer></script>
+</head>
+
+<body>
+<div class="app-layout">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar" id="sidebar">
+
+        <a href="#overview" class="brand">
+            <span class="brand-logo">C</span>
+
+            <span class="brand-copy">
+                <strong>ChurnGuard</strong>
+                <small>Customer intelligence</small>
+            </span>
+        </a>
+
+        <div class="nav-label">WORKSPACE</div>
+
+        <nav class="navigation" aria-label="Main navigation">
+            <a href="#overview" class="nav-item active">
+                <span class="nav-icon">▦</span>
+                <span>Overview</span>
+            </a>
+
+            <a href="#prediction" class="nav-item">
+                <span class="nav-icon">⌕</span>
+                <span>Churn prediction</span>
+            </a>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+
+        <div class="sidebar-model">
+            <span class="model-status-dot"></span>
+
+            <div>
+                <strong>XGBoost model</strong>
+                <small>Prediction pipeline</small>
+            </div>
+
+            <span class="status-check" aria-label="Loaded">✓</span>
+        </div>
+
+        <div class="sidebar-footer">
+            <span>CHURNGUARD</span>
+            <span>ML PROJECT</span>
+        </div>
+
+    </aside>
+
+    <!-- MAIN DASHBOARD -->
+    <main class="main-content" id="overview">
+
+        <!-- TOP BAR -->
+        <header class="topbar">
+
+            <div class="topbar-left">
+
+                <button
+                    class="mobile-menu"
+                    id="mobile-menu"
+                    type="button"
+                    aria-label="Toggle navigation"
+                    aria-expanded="false"
+                >☰</button>
+
+                <div>
+                    <div class="eyebrow">CUSTOMER ANALYTICS</div>
+
+                    <h1>
+                        Overview
+                        <span class="heading-period">/ Dashboard</span>
+                    </h1>
+
+                    <p class="page-subtitle">
+                        Predict customer churn and explore practical retention actions.
+                    </p>
+                </div>
+
+            </div>
+
+            <div class="topbar-actions">
+
+                <span class="environment-pill">
+                    <span class="status-dot"></span>
+                    Model ready
+                </span>
+
+                <button
+                    class="theme-toggle"
+                    id="theme-toggle"
+                    type="button"
+                    aria-label="Switch to dark theme"
+                    title="Toggle light and dark themes"
+                >
+                    <span id="theme-icon" aria-hidden="true">☾</span>
+                    <span id="theme-label">Dark mode</span>
+                </button>
+
+            </div>
+
+        </header>
+
+        <!-- WELCOME BANNER -->
+        <section class="welcome-banner">
+
+            <div class="welcome-content">
+
+                <span class="banner-label">
+                    CUSTOMER RETENTION INTELLIGENCE
+                </span>
+
+                <h2>
+                    Understand churn.<br>
+                    <span>Make better decisions.</span>
+                </h2>
+
+                <p>
+                    Use machine learning to estimate churn probability,
+                    assess customer risk, and get practical suggestions
+                    for customer retention.
+                </p>
+
+                <a href="#prediction" class="primary-link">
+                    Analyze a customer
+                    <span aria-hidden="true">→</span>
+                </a>
+
+            </div>
+
+            <!-- CENTERED CG INTELLIGENCE SPEEDOMETER -->
+            <div
+                class="banner-art"
+                aria-label="Animated ChurnGuard intelligence speedometer"
+            >
+
+                <div class="cg-speedometer">
+
+                    <svg
+                        class="cg-gauge"
+                        viewBox="0 0 240 170"
+                        role="img"
+                        aria-label="Decorative animated gauge"
+                    >
+
+                        <defs>
+                            <linearGradient
+                                id="cg-gauge-gradient"
+                                x1="0"
+                                y1="0"
+                                x2="1"
+                                y2="0"
+                            >
+                                <stop offset="0%" stop-color="#34d399"/>
+                                <stop offset="55%" stop-color="#fbbf24"/>
+                                <stop offset="100%" stop-color="#fb7185"/>
+                            </linearGradient>
+                        </defs>
+
+                        <!-- Gauge background -->
+                        <path
+                            class="cg-gauge-track"
+                            d="M 35 135 A 85 85 0 0 1 205 135"
+                            fill="none"
+                            stroke="rgba(255,255,255,0.20)"
+                            stroke-width="12"
+                            stroke-linecap="round"
+                        />
+
+                        <!-- Animated colored gauge arc -->
+                        <path
+                            class="cg-gauge-arc"
+                            d="M 35 135 A 85 85 0 0 1 205 135"
+                            fill="none"
+                            stroke="url(#cg-gauge-gradient)"
+                            stroke-width="7"
+                            stroke-linecap="round"
+                        />
+
+                        <!-- Gauge tick marks -->
+                        <g
+                            class="cg-gauge-ticks"
+                            stroke="rgba(255,255,255,0.75)"
+                            stroke-width="3"
+                            stroke-linecap="round"
+                        >
+                            <path d="M 39 126 L 48 129"/>
+                            <path d="M 48 91 L 57 96"/>
+                            <path d="M 77 64 L 82 73"/>
+                            <path d="M 120 50 L 120 61"/>
+                            <path d="M 163 64 L 158 73"/>
+                            <path d="M 192 91 L 183 96"/>
+                            <path d="M 201 126 L 192 129"/>
+                        </g>
+
+                        <!-- Animated needle -->
+                        <g class="cg-gauge-needle">
+                            <path
+                                d="M 120 135 L 120 68"
+                                stroke="#ffffff"
+                                stroke-width="4"
+                                stroke-linecap="round"
+                            />
+                        </g>
+
+                        <!-- Needle center -->
+                        <circle
+                            cx="120"
+                            cy="135"
+                            r="10"
+                            fill="#ffffff"
+                        />
+
+                        <circle
+                            cx="120"
+                            cy="135"
+                            r="4"
+                            fill="#635bdb"
+                        />
+
+                    </svg>
+
+                    <!-- Centered brand label -->
+                    <div class="cg-gauge-label">
+
+                        <span class="cg-gauge-brand">
+                            CG INTELLIGENCE
+                        </span>
+
+                        <span class="cg-gauge-caption">
+                            MACHINE LEARNING
+                        </span>
+
+                    </div>
+
+                    <!-- Decorative badges -->
+                    <span class="art-chip chip-one">ML</span>
+                    <span class="art-chip chip-two">↗</span>
+
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- MODEL METRICS -->
+        <section
+            class="section-block"
+            aria-labelledby="summary-title"
+        >
+
+            <div class="section-heading">
+
+                <div>
+                    <h2 id="summary-title">Model at a glance</h2>
+                    <p>A quick snapshot of the trained XGBoost model.</p>
+                </div>
+
+                <span class="section-tag">XGBOOST</span>
+
+            </div>
+
+            <div class="metric-grid">
+
+                <article class="metric-card">
+
+                    <div class="metric-top">
+                        <span class="metric-label">Accuracy</span>
+                        <span class="metric-icon purple">✓</span>
+                    </div>
+
+                    <strong class="metric-value">80.91%</strong>
+
+                    <div class="metric-foot">
+                        Overall correct predictions
+                    </div>
+
+                    <div class="metric-track">
+                        <span style="width: 80.91%"></span>
+                    </div>
+
+                </article>
+
+                <article class="metric-card">
+
+                    <div class="metric-top">
+                        <span class="metric-label">Precision</span>
+                        <span class="metric-icon blue">◎</span>
+                    </div>
+
+                    <strong class="metric-value">68.29%</strong>
+
+                    <div class="metric-foot">
+                        Predicted churn cases that were actual churn
+                    </div>
+
+                    <div class="metric-track">
+                        <span style="width: 68.29%"></span>
+                    </div>
+
+                </article>
+
+                <article class="metric-card">
+
+                    <div class="metric-top">
+                        <span class="metric-label">Recall</span>
+                        <span class="metric-icon orange">↗</span>
+                    </div>
+
+                    <strong class="metric-value">52.41%</strong>
+
+                    <div class="metric-foot">
+                        Actual churn cases identified
+                    </div>
+
+                    <div class="metric-track">
+                        <span style="width: 52.41%"></span>
+                    </div>
+
+                </article>
+
+                <article class="metric-card">
+
+                    <div class="metric-top">
+                        <span class="metric-label">ROC-AUC</span>
+                        <span class="metric-icon green">◉</span>
+                    </div>
+
+                    <strong class="metric-value">84.68%</strong>
+
+                    <div class="metric-foot">
+                        Ability to rank churn risk
+                    </div>
+
+                    <div class="metric-track">
+                        <span style="width: 84.68%"></span>
+                    </div>
+
+                </article>
+
+            </div>
+
+        </section>
+
+        <!-- CUSTOMER PREDICTION -->
+        <section class="section-block" id="prediction">
+
+            <div class="section-heading">
+
+                <div>
+                    <div class="eyebrow">PREDICTIVE ANALYTICS</div>
+
+                    <h2>Analyze a customer</h2>
+
+                    <p>
+                        Enter customer details to generate a prediction
+                        with your trained model.
+                    </p>
+                </div>
+
+                <span class="section-tag">LIVE INFERENCE</span>
+
+            </div>
+
+            <div class="workspace-grid">
+
+                <!-- CUSTOMER FORM -->
+                <div class="prediction-panel">
+
+                    <div class="panel-heading">
+
+                        <div class="panel-heading-icon">⌕</div>
+
+                        <div>
+                            <h3>Customer profile</h3>
+                            <p>Complete the fields below.</p>
+                        </div>
+
+                    </div>
+
+                    <!-- SAMPLE PROFILES -->
+                    <div class="sample-actions">
+
+                        <span>QUICK START</span>
+
+                        <button
+                            type="button"
+                            class="text-button"
+                            id="sample-new"
+                        >
+                            New customer
+                        </button>
+
+                        <button
+                            type="button"
+                            class="text-button"
+                            id="sample-existing"
+                        >
+                            Established customer
+                        </button>
+
+                    </div>
+
+                    <form id="prediction-form">
+
+                        <!-- CUSTOMER DETAILS -->
+                        <div class="form-section-title">
+                            Customer details
+                        </div>
+
+                        <div class="form-grid">
+
+                            <label>
+                                Gender
+
+                                <select name="gender" required>
+                                    <option value="Female">Female</option>
+                                    <option value="Male">Male</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Senior citizen
+
+                                <select name="SeniorCitizen" required>
+                                    <option value="0">No</option>
+                                    <option value="1">Yes</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Partner
+
+                                <select name="Partner" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Dependents
+
+                                <select name="Dependents" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Tenure (months)
+
+                                <input
+                                    type="number"
+                                    name="tenure"
+                                    min="0"
+                                    max="100"
+                                    value="2"
+                                    required
+                                >
+                            </label>
+
+                            <label>
+                                Contract
+
+                                <select name="Contract" required>
+                                    <option value="Month-to-month">
+                                        Month-to-month
+                                    </option>
+
+                                    <option value="One year">
+                                        One year
+                                    </option>
+
+                                    <option value="Two year">
+                                        Two year
+                                    </option>
+                                </select>
+                            </label>
+
+                        </div>
+
+                        <!-- SERVICES -->
+                        <div class="form-section-title">
+                            Services
+                        </div>
+
+                        <div class="form-grid">
+
+                            <label>
+                                Phone service
+
+                                <select name="PhoneService" required>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No">No</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Multiple lines
+
+                                <select name="MultipleLines" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No phone service">
+                                        No phone service
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Internet service
+
+                                <select name="InternetService" required>
+                                    <option value="Fiber optic">Fiber optic</option>
+                                    <option value="DSL">DSL</option>
+                                    <option value="No">No internet service</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Online security
+
+                                <select name="OnlineSecurity" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No internet service">
+                                        No internet service
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Online backup
+
+                                <select name="OnlineBackup" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No internet service">
+                                        No internet service
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Device protection
+
+                                <select name="DeviceProtection" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No internet service">
+                                        No internet service
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Tech support
+
+                                <select name="TechSupport" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No internet service">
+                                        No internet service
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Streaming TV
+
+                                <select name="StreamingTV" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No internet service">
+                                        No internet service
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Streaming movies
+
+                                <select name="StreamingMovies" required>
+                                    <option value="No">No</option>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No internet service">
+                                        No internet service
+                                    </option>
+                                </select>
+                            </label>
+
+                        </div>
+
+                        <!-- BILLING DETAILS -->
+                        <div class="form-section-title">
+                            Billing details
+                        </div>
+
+                        <div class="form-grid">
+
+                            <label>
+                                Paperless billing
+
+                                <select name="PaperlessBilling" required>
+                                    <option value="Yes">Yes</option>
+                                    <option value="No">No</option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Payment method
+
+                                <select name="PaymentMethod" required>
+                                    <option value="Electronic check">
+                                        Electronic check
+                                    </option>
+
+                                    <option value="Mailed check">
+                                        Mailed check
+                                    </option>
+
+                                    <option value="Bank transfer (automatic)">
+                                        Bank transfer (automatic)
+                                    </option>
+
+                                    <option value="Credit card (automatic)">
+                                        Credit card (automatic)
+                                    </option>
+                                </select>
+                            </label>
+
+                            <label>
+                                Monthly charges ($)
+
+                                <input
+                                    type="number"
+                                    name="MonthlyCharges"
+                                    min="0"
+                                    max="200"
+                                    step="0.01"
+                                    value="85.50"
+                                    required
+                                >
+                            </label>
+
+                            <label>
+                                Total charges ($)
+
+                                <input
+                                    type="number"
+                                    name="TotalCharges"
+                                    min="0"
+                                    step="0.01"
+                                    value="171.00"
+                                    required
+                                >
+                            </label>
+
+                        </div>
+
+                        <!-- FORM ACTIONS -->
+                        <div class="form-actions">
+
+                            <button
+                                type="reset"
+                                class="secondary-button"
+                                id="reset-form"
+                            >
+                                Reset fields
+                            </button>
+
+                            <button
+                                type="submit"
+                                class="primary-button"
+                                id="predict-button"
+                            >
+                                <span>Analyze customer</span>
+                                <span aria-hidden="true">→</span>
+                            </button>
+
+                        </div>
+
+                    </form>
+
+                </div>
+
+                <!-- PREDICTION RESULTS -->
+                <aside class="result-panel">
+
+                    <div class="panel-heading">
+
+                        <div class="panel-heading-icon result-icon">
+                            ◈
+                        </div>
+
+                        <div>
+                            <h3>Prediction result</h3>
+                            <p>Results appear after analysis.</p>
+                        </div>
+
+                    </div>
+
+                    <!-- INITIAL PLACEHOLDER -->
+                    <div
+                        id="result-placeholder"
+                        class="result-placeholder"
+                    >
+
+                        <div class="placeholder-illustration">◎</div>
+
+                        <h3>Ready when you are</h3>
+
+                        <p>
+                            Complete the customer profile and select
+                            Analyze customer to view the model's estimate.
+                        </p>
+
+                        <div class="placeholder-list">
+
+                            <span>✓ <span>Churn prediction</span></span>
+
+                            <span>✓ <span>Estimated probability</span></span>
+
+                            <span>✓ <span>Risk category</span></span>
+
+                        </div>
+
+                    </div>
+
+                    <!-- JAVASCRIPT INSERTS PREDICTION RESULTS HERE -->
+                    <div
+                        id="prediction-result"
+                        class="prediction-result"
+                        hidden
+                        aria-live="polite"
+                    ></div>
+
+                    <div class="result-disclaimer">
+                        <strong>Model estimate</strong>
+
+                        <p>
+                            Predictions indicate estimated risk, not
+                            certainty about future customer behavior.
+                        </p>
+                    </div>
+
+                </aside>
+
+            </div>
+
+        </section>
+
+        <!-- FOOTER -->
+        <footer class="footer">
+
+            <span>
+                ChurnGuard
+                <span class="footer-dot">•</span>
+                Customer Churn Prediction
+            </span>
+
+            <span>
+                Machine Learning Project
+                <span class="footer-dot">•</span>
+                XGBoost
+            </span>
+
+        </footer>
+
+    </main>
+
+</div>
+</body>
+</html>
