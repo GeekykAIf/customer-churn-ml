@@ -1,12 +1,18 @@
 
+
 from pathlib import Path
+from io import BytesIO
 
 import joblib
+import numpy as np
 import pandas as pd
+import shap
+
+from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.staticfiles import StaticFiles
-from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
 
 # --------------------------------------------------
 # Application configuration
@@ -15,41 +21,143 @@ from pydantic import BaseModel
 app = FastAPI(
     title="Customer Churn Prediction API",
     description="Customer churn prediction using a trained XGBoost pipeline.",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+MODEL_PATH = PROJECT_ROOT / "models" / "xgboost_churn_pipeline.joblib"
+HTML_PATH = PROJECT_ROOT / "app" / "templates" / "index.html"
+METRICS_PATH = PROJECT_ROOT / "reports" / "model_comparison.csv"
 
 app.mount(
     "/static",
     StaticFiles(directory=PROJECT_ROOT / "app" / "static"),
     name="static",
 )
-# --------------------------------------------------
-# Paths and model loading
-# --------------------------------------------------
 
-MODEL_PATH = PROJECT_ROOT / "models" / "xgboost_churn_pipeline.joblib"
-HTML_PATH = PROJECT_ROOT / "app" / "templates" / "index.html"
+# Telco customer input schema expected by the trained pipeline.
+NUMERIC_COLUMNS = ["tenure", "MonthlyCharges", "TotalCharges"]
+
+CATEGORICAL_COLUMNS = [
+    "gender", "SeniorCitizen", "Partner", "Dependents",
+    "PhoneService", "MultipleLines", "InternetService",
+    "OnlineSecurity", "OnlineBackup", "DeviceProtection",
+    "TechSupport", "StreamingTV", "StreamingMovies",
+    "Contract", "PaperlessBilling", "PaymentMethod",
+]
+
+MODEL_COLUMNS = [
+    "gender", "SeniorCitizen", "Partner", "Dependents", "tenure",
+    "PhoneService", "MultipleLines", "InternetService",
+    "OnlineSecurity", "OnlineBackup", "DeviceProtection",
+    "TechSupport", "StreamingTV", "StreamingMovies",
+    "Contract", "PaperlessBilling", "PaymentMethod",
+    "MonthlyCharges", "TotalCharges",
+]
+
+VALID_CATEGORIES = {
+    "gender": {"Female", "Male"},
+    "SeniorCitizen": {0, 1},
+    "Partner": {"No", "Yes"},
+    "Dependents": {"No", "Yes"},
+    "PhoneService": {"No", "Yes"},
+    "MultipleLines": {"No", "No phone service", "Yes"},
+    "InternetService": {"DSL", "Fiber optic", "No"},
+    "OnlineSecurity": {"No", "No internet service", "Yes"},
+    "OnlineBackup": {"No", "No internet service", "Yes"},
+    "DeviceProtection": {"No", "No internet service", "Yes"},
+    "TechSupport": {"No", "No internet service", "Yes"},
+    "StreamingTV": {"No", "No internet service", "Yes"},
+    "StreamingMovies": {"No", "No internet service", "Yes"},
+    "Contract": {"Month-to-month", "One year", "Two year"},
+    "PaperlessBilling": {"No", "Yes"},
+    "PaymentMethod": {
+        "Bank transfer (automatic)",
+        "Credit card (automatic)",
+        "Electronic check",
+        "Mailed check",
+    },
+}
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_CSV_ROWS = 5000
 
 try:
     model = joblib.load(MODEL_PATH)
 except Exception as exc:
-    raise RuntimeError(
-        f"Could not load the model from {MODEL_PATH}"
-    ) from exc
+    raise RuntimeError(f"Could not load model from {MODEL_PATH}") from exc
 
 
 # --------------------------------------------------
-# Request schema
+# SHAP explanation configuration
+# --------------------------------------------------
+
+SHAP_FEATURE_NAMES = model.named_steps["preprocessor"].get_feature_names_out()
+SHAP_EXPLAINER = shap.TreeExplainer(model.named_steps["classifier"])
+
+
+def readable_feature_name(feature_name: str) -> str:
+    """Convert transformed feature names into user-friendly labels."""
+
+    if feature_name.startswith("num__"):
+        name = feature_name.removeprefix("num__")
+
+        numeric_labels = {
+            "tenure": "Customer tenure",
+            "MonthlyCharges": "Monthly charges",
+            "TotalCharges": "Total charges",
+        }
+
+        return numeric_labels.get(name, name)
+
+    if feature_name.startswith("cat__"):
+        name = feature_name.removeprefix("cat__")
+
+        categorical_labels = {
+            "SeniorCitizen": "Senior citizen",
+            "Partner": "Has a partner",
+            "Dependents": "Has dependents",
+            "PhoneService": "Phone service",
+            "MultipleLines": "Multiple lines",
+            "InternetService": "Internet service",
+            "OnlineSecurity": "Online security",
+            "OnlineBackup": "Online backup",
+            "DeviceProtection": "Device protection",
+            "TechSupport": "Tech support",
+            "StreamingTV": "TV streaming",
+            "StreamingMovies": "Movie streaming",
+            "PaperlessBilling": "Paperless billing",
+            "PaymentMethod": "Payment method",
+            "Contract": "Contract",
+            "gender": "Gender",
+        }
+
+        for column, label in categorical_labels.items():
+            prefix = f"{column}_"
+
+            if name.startswith(prefix):
+                value = name[len(prefix):]
+                return f"{label}: {value}"
+
+        return name.replace("_", ": ", 1)
+
+    return feature_name
+
+
+
+
+# --------------------------------------------------
+# Request schema and validation
 # --------------------------------------------------
 
 class CustomerData(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     gender: str
-    SeniorCitizen: int
+    SeniorCitizen: int = Field(ge=0, le=1)
     Partner: str
     Dependents: str
-    tenure: int
+    tenure: int = Field(ge=0, le=72)
     PhoneService: str
     MultipleLines: str
     InternetService: str
@@ -62,8 +170,170 @@ class CustomerData(BaseModel):
     Contract: str
     PaperlessBilling: str
     PaymentMethod: str
-    MonthlyCharges: float
-    TotalCharges: float
+    MonthlyCharges: float = Field(ge=0, le=1000)
+    TotalCharges: float = Field(ge=0, le=100000)
+
+    def validate_categories(self):
+        data = self.model_dump()
+        for column, allowed in VALID_CATEGORIES.items():
+            if data[column] not in allowed:
+                raise ValueError(
+                    f"Invalid value for {column}: {data[column]!r}. "
+                    f"Allowed values: {sorted(allowed, key=str)}"
+                )
+
+
+def risk_level(probability: float) -> str:
+    """Risk bands align with the model's default 0.5 decision threshold."""
+    if probability >= 0.5:
+        return "High"
+    if probability >= 0.3:
+        return "Medium"
+    return "Low"
+
+
+
+CLASSIFICATION_THRESHOLD = 0.40
+
+
+def retention_recommendations(
+    customer: dict,
+    probability: float,
+) -> list[str]:
+    """Suggest retention actions based on churn risk and customer profile."""
+    recommendations = []
+
+    contract = str(customer.get("Contract", ""))
+    tenure = customer.get("tenure", 0)
+    monthly_charges = customer.get("MonthlyCharges", 0)
+    tech_support = str(customer.get("TechSupport", ""))
+    online_security = str(customer.get("OnlineSecurity", ""))
+    internet_service = str(customer.get("InternetService", ""))
+
+    if probability >= CLASSIFICATION_THRESHOLD:
+        recommendations.append(
+            "Prioritize customer outreach to understand concerns and retention needs."
+        )
+
+    if contract == "Month-to-month":
+        recommendations.append(
+            "Review suitable longer-term plans and explain their benefits without pressure."
+        )
+
+    if isinstance(tenure, (int, float)) and tenure < 12:
+        recommendations.append(
+            "Provide onboarding assistance and check whether the customer needs help."
+        )
+
+    if tech_support == "No" and internet_service != "No":
+        recommendations.append(
+            "Explain the available technical support options."
+        )
+
+    if online_security == "No" and internet_service != "No":
+        recommendations.append(
+            "Explain available online security features and optional plans."
+        )
+
+    if isinstance(monthly_charges, (int, float)) and monthly_charges >= 80:
+        recommendations.append(
+            "Review the customer's plan and explain suitable lower-cost alternatives."
+        )
+
+    if not recommendations:
+        recommendations.append(
+            "Maintain engagement and monitor customer satisfaction."
+        )
+
+    return recommendations
+
+
+
+
+def predict_dataframe(customer_df: pd.DataFrame) -> list[dict]:
+    """Run predictions and generate retention recommendations."""
+    probabilities = model.predict_proba(customer_df)[:, 1]
+    predictions = (
+        probabilities >= CLASSIFICATION_THRESHOLD
+    ).astype(int)
+
+    results = []
+
+    for (_, customer), prediction, probability in zip(
+        customer_df.iterrows(), predictions, probabilities
+    ):
+        probability = float(probability)
+
+        results.append({
+            "prediction": "Churn" if prediction == 1 else "No Churn",
+            "churn_probability": round(probability, 4),
+            "risk_level": risk_level(probability),
+            "retention_recommendations": retention_recommendations(
+                customer.to_dict(), probability
+            ),
+        })
+
+    return results
+
+
+def validate_csv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+    """Validate CSV schema and values before prediction."""
+    if df.empty:
+        raise HTTPException(status_code=400, detail="The CSV file is empty.")
+
+    if len(df) > MAX_CSV_ROWS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Maximum allowed rows per upload: {MAX_CSV_ROWS}.",
+        )
+
+    # Preserve optional customer identifiers and actual labels, but never
+    # send them to the model as input features.
+    missing = [column for column in MODEL_COLUMNS if column not in df.columns]
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Missing required columns", "columns": missing},
+        )
+
+    unexpected = [
+        column for column in df.columns
+        if column not in MODEL_COLUMNS + ["customerID", "Churn"]
+    ]
+    if unexpected:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Unexpected columns", "columns": unexpected},
+        )
+
+    features = df[MODEL_COLUMNS].copy()
+
+    for column in NUMERIC_COLUMNS:
+        features[column] = pd.to_numeric(features[column], errors="coerce")
+        if features[column].isna().any():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Column {column} contains missing or non-numeric values.",
+            )
+        if not features[column].map(lambda value: pd.notna(value) and abs(value) != float("inf")).all():
+            raise HTTPException(
+                status_code=400,
+                detail=f"Column {column} contains invalid numeric values.",
+            )
+
+    for column, allowed in VALID_CATEGORIES.items():
+        invalid_mask = ~features[column].isin(allowed)
+        if invalid_mask.any():
+            invalid_values = features.loc[invalid_mask, column].drop_duplicates().tolist()
+            raise HTTPException(
+                status_code=400,
+                detail={
+                    "message": f"Invalid values in column {column}",
+                    "values": [str(value) for value in invalid_values[:10]],
+                },
+            )
+
+    return features
 
 
 # --------------------------------------------------
@@ -72,52 +342,222 @@ class CustomerData(BaseModel):
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    """Serve the main HTML page."""
     if not HTML_PATH.is_file():
-        raise HTTPException(
-            status_code=404,
-            detail="Homepage not found. Check app/templates/index.html.",
-        )
-
+        raise HTTPException(status_code=404, detail="Homepage not found.")
     return HTML_PATH.read_text(encoding="utf-8")
 
 
 @app.get("/health")
 def health_check():
-    """Check API and model availability."""
     return {
-        "status": "healthy",
-        "model_loaded": True,
+        "status": "healthy" if model is not None else "unhealthy",
+        "model_loaded": model is not None,
     }
 
 
 @app.post("/predict")
 def predict_churn(customer: CustomerData):
-    """Predict churn for one customer."""
+    """Predict churn for one customer, retaining existing response fields."""
     try:
-        customer_df = pd.DataFrame([customer.model_dump()])
-
-        prediction = int(model.predict(customer_df)[0])
-        probability = float(model.predict_proba(customer_df)[0, 1])
-
-        risk_level = (
-            "High" if probability >= 0.60
-            else "Medium" if probability >= 0.30
-            else "Low"
-        )
-
-        return {
-            "prediction": "Churn" if prediction == 1 else "No Churn",
-            "churn_probability": round(probability, 4),
-            "risk_level": risk_level,
-        }
-
+        customer.validate_categories()
+        customer_df = pd.DataFrame([customer.model_dump()])[MODEL_COLUMNS]
+        return predict_dataframe(customer_df)[0]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        # Details remain in the server logs, not the API response.
         print(f"Prediction error: {exc}")
-
         raise HTTPException(
             status_code=500,
-            detail="Prediction failed. Check the server logs.",
+            detail="Prediction failed. Check server logs.",
+        ) from exc
+
+
+@app.post("/explain")
+def explain_churn(customer: CustomerData):
+    """Explain an individual customer's churn prediction using SHAP."""
+    try:
+        customer.validate_categories()
+
+        customer_df = pd.DataFrame(
+            [customer.model_dump()]
+        )[MODEL_COLUMNS]
+
+        preprocessor = model.named_steps["preprocessor"]
+        transformed = preprocessor.transform(customer_df)
+
+        # Calculate feature contributions to the XGBoost raw score.
+        shap_result = SHAP_EXPLAINER(transformed)
+        contributions = np.asarray(shap_result.values)[0]
+        base_value = float(
+            np.asarray(shap_result.base_values).reshape(-1)[0]
+        )
+
+        # Return the 10 strongest contributions.
+        order = np.argsort(np.abs(contributions))[::-1]
+        top_features = []
+
+        for index in order[:10]:
+            value = float(contributions[index])
+
+            top_features.append({
+                "feature": readable_feature_name(str(SHAP_FEATURE_NAMES[index])),
+                "contribution": round(value, 4),
+                "direction": (
+                    "toward_churn" if value > 0
+                    else "away_from_churn" if value < 0
+                    else "neutral"
+                ),
+            })
+
+        probability = float(model.predict_proba(customer_df)[0][1])
+
+        return {
+            "prediction": (
+                "Churn"
+                if probability >= CLASSIFICATION_THRESHOLD
+                else "No Churn"
+            ),
+            "churn_probability": round(probability, 4),
+            "risk_level": risk_level(probability),
+            "explanation_method": "SHAP",
+            "output_scale": "XGBoost raw margin",
+            "base_value": round(base_value, 4),
+            "top_features": top_features,
+            "interpretation_note": (
+                "Positive contributions push the raw model score toward "
+                "churn; negative contributions push it away. These values "
+                "are not percentage-point changes in churn probability."
+            ),
+        }
+
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        print(f"SHAP explanation error: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not explain this prediction. Check server logs.",
+        ) from exc
+
+
+@app.get("/shap/global")
+def global_shap_importance():
+    """Return global feature importance using mean absolute SHAP values."""
+    try:
+        dataset_path = PROJECT_ROOT / "data" / "telco_customer_churn.csv"
+
+        if not dataset_path.is_file():
+            raise HTTPException(
+                status_code=404,
+                detail="Training dataset not found.",
+            )
+
+        df = pd.read_csv(dataset_path)
+
+        # Use a reproducible sample to keep the endpoint responsive.
+        sample_size = min(200, len(df))
+        sample = df.sample(n=sample_size, random_state=42)
+        customer_df = sample[MODEL_COLUMNS]
+
+        preprocessor = model.named_steps["preprocessor"]
+        transformed = preprocessor.transform(customer_df)
+
+        shap_result = SHAP_EXPLAINER(transformed)
+        values = np.asarray(shap_result.values)
+
+        mean_absolute = np.mean(np.abs(values), axis=0)
+        order = np.argsort(mean_absolute)[::-1][:15]
+
+        return {
+            "method": "mean_absolute_shap",
+            "customers_sampled": sample_size,
+            "features": [
+                {
+                    "feature": str(SHAP_FEATURE_NAMES[index]),
+                    "importance": round(float(mean_absolute[index]), 5),
+                }
+                for index in order
+            ],
+            "interpretation_note": (
+                "Importance is the mean absolute SHAP contribution on "
+                "the XGBoost raw-output scale. It measures influence, "
+                "not whether a feature increases or decreases churn."
+            ),
+        }
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        print(f"Global SHAP error: {exc}")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not calculate global feature importance.",
+        ) from exc
+
+
+@app.post("/predict/csv")
+async def predict_csv(file: UploadFile = File(...)):
+    """Predict churn for multiple customers from a compatible CSV file."""
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Please upload a .csv file.")
+
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Maximum upload size is 5 MB.",
+        )
+
+    try:
+        uploaded_df = pd.read_csv(BytesIO(content))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Could not read the uploaded CSV file.",
+        ) from exc
+    finally:
+        await file.close()
+
+    features = validate_csv_dataframe(uploaded_df)
+    predictions = predict_dataframe(features)
+
+    results_df = pd.DataFrame(predictions)
+    if "customerID" in uploaded_df.columns:
+        results_df.insert(0, "customerID", uploaded_df["customerID"].values)
+    else:
+        results_df.insert(0, "row_number", range(1, len(results_df) + 1))
+
+    if "Churn" in uploaded_df.columns:
+        results_df["actual_Churn"] = uploaded_df["Churn"].values
+
+    return {
+        "rows_processed": len(results_df),
+        "results": results_df.to_dict(orient="records"),
+        "summary": {
+            "predicted_churn": int(sum(p["prediction"] == "Churn" for p in predictions)),
+            "predicted_no_churn": int(sum(p["prediction"] == "No Churn" for p in predictions)),
+            "high_risk": int(sum(p["risk_level"] == "High" for p in predictions)),
+            "medium_risk": int(sum(p["risk_level"] == "Medium" for p in predictions)),
+            "low_risk": int(sum(p["risk_level"] == "Low" for p in predictions)),
+        },
+    }
+
+
+@app.get("/metrics")
+def get_metrics():
+    """Return the saved model comparison report, not live retraining metrics."""
+    if not METRICS_PATH.is_file():
+        raise HTTPException(status_code=404, detail="Model metrics report not found.")
+
+    try:
+        df = pd.read_csv(METRICS_PATH)
+        return {
+            "source": "reports/model_comparison.csv",
+            "metrics": df.to_dict(orient="records"),
+        }
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Could not read model metrics report.",
         ) from exc
 

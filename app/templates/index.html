@@ -112,7 +112,10 @@
     </style>
 
     <link rel="stylesheet" href="/static/css/style.css">
-    <script src="/static/js/app.js" defer></script>
+
+	<script src="https://cdn.plot.ly/plotly-3.1.0.min.js"></script>
+	<script src="/static/js/app.js" defer></script>
+
 </head>
 
 <body>
@@ -350,7 +353,6 @@
                     </div>
 
                     <!-- Decorative badges -->
-                    <span class="art-chip chip-one">ML</span>
                     <span class="art-chip chip-two">↗</span>
 
                 </div>
@@ -435,6 +437,27 @@
 
                 </article>
 
+
+                <article class="metric-card">
+
+                    <div class="metric-top">
+                        <span class="metric-label">F1-score</span>
+                        <span class="metric-icon purple">F1</span>
+                    </div>
+
+                    <strong class="metric-value">59.30%</strong>
+
+                    <div class="metric-foot">
+                        Balance between precision and recall
+                    </div>
+
+                    <div class="metric-track">
+                        <span style="width: 59.30%"></span>
+                    </div>
+
+                </article>
+
+
                 <article class="metric-card">
 
                     <div class="metric-top">
@@ -458,6 +481,67 @@
 
         </section>
 
+
+        <!-- XGBOOST MODEL INSIGHTS -->
+        <section class="section-block" aria-labelledby="xgboost-insights-title">
+
+            <div class="section-heading">
+                <div>
+                    <h2 id="xgboost-insights-title">XGBoost Model Insights</h2>
+                    <p>Evaluation and interpretability of the trained model.</p>
+                </div>
+                <span class="section-tag">MODEL INSIGHTS</span>
+            </div>
+
+            <div class="xgboost-plots-grid">
+
+                <article class="prediction-panel xgboost-plot-card">
+                    <h3>Confusion Matrix</h3>
+                    <p>Correct and incorrect predictions on the test set.</p>
+                    <img
+                        src="/static/images/xgboost_confusion_matrix.png"
+                        alt="XGBoost confusion matrix"
+                        loading="lazy"
+                    >
+                </article>
+
+                <article class="prediction-panel xgboost-plot-card">
+                    <h3>ROC Curve</h3>
+                    <p>Classification performance across different thresholds.</p>
+                    <img
+                        src="/static/images/roc_curve_comparison.png"
+                        alt="ROC curves comparing trained classification models"
+                        loading="lazy"
+                    >
+                </article>
+
+                <article class="prediction-panel xgboost-plot-card">
+                    <h3>Feature Importance</h3>
+                    <p>Features ranked by importance to the XGBoost model.</p>
+                    <img
+                        src="/static/images/xgboost_feature_importance.png"
+                        alt="XGBoost feature importance plot"
+                        loading="lazy"
+                    >
+                </article>
+
+                <article class="prediction-panel xgboost-plot-card">
+                    <h3>XGBoost SHAP Beeswarm</h3>
+		<p>
+		    Shows how customer feature values influence predictions
+		    made by the XGBoost model across multiple customers.
+		</p>
+                    <img
+                        src="/static/images/xgboost_shap_beeswarm.png"
+                        alt="SHAP beeswarm plot for the XGBoost model"
+                        loading="lazy"
+                    >
+                </article>
+
+            </div>
+        </section>
+        <!-- END XGBOOST MODEL INSIGHTS -->
+
         <!-- CUSTOMER PREDICTION -->
         <section class="section-block" id="prediction">
 
@@ -480,8 +564,10 @@
 
             <div class="workspace-grid">
 
-                <!-- CUSTOMER FORM -->
-                <div class="prediction-panel">
+               <!-- CUSTOMER FORM AND SHAP EXPLANATION -->
+		<div class="customer-analysis-column">
+
+		 <div class="prediction-panel">
 
                     <div class="panel-heading">
 
@@ -796,12 +882,21 @@
 
                         </div>
 
-                    </form>
+		</form>
 
-                </div>
+		    </div>
 
-                <!-- PREDICTION RESULTS -->
-                <aside class="result-panel">
+		    <!-- INDIVIDUAL SHAP EXPLANATION -->
+		    <div
+		        id="shap-result-container"
+		        class="prediction-panel shap-result-container"
+		        hidden
+		    ></div>
+
+		</div>
+
+		<!-- PREDICTION RESULTS -->
+		<aside class="result-panel">
 
                     <div class="panel-heading">
 
@@ -862,6 +957,101 @@
 
                 </aside>
 
+
+            </div>
+
+
+            <!-- CSV BULK PREDICTION -->
+            <div class="prediction-panel csv-upload-panel">
+                <div class="panel-heading">
+                    <div class="panel-heading-icon">⇧</div>
+                    <div>
+                        <h3>Bulk customer analysis</h3>
+                        <p>Upload a customer CSV to predict churn for multiple customers.</p>
+                    </div>
+                </div>
+
+                <p class="csv-upload-help">
+                    Upload a CSV with the 19 required model input columns.
+                    Optional columns: customerID and Churn.
+                    Maximum file size: 5 MB; maximum rows: 5,000.
+                </p>
+
+                <form id="csv-prediction-form">
+                    <label for="csv-file" class="csv-file-label">
+                        Select customer CSV
+                    </label>
+
+                    <input
+                        id="csv-file"
+                        name="file"
+                        type="file"
+                        accept=".csv,text/csv"
+                        required
+                    >
+
+                    <div class="form-actions">
+                        <button
+                            type="submit"
+                            class="primary-button"
+                            id="csv-submit-button"
+                        >
+                            <span>Analyze CSV</span>
+                            <span aria-hidden="true">→</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            class="secondary-button"
+                            id="csv-download-button"
+                            hidden
+                        >
+                            Download results
+                        </button>
+                    </div>
+                </form>
+
+                <p id="csv-status" role="status" aria-live="polite"></p>
+
+                <div id="csv-results" hidden>
+                    <h3>Bulk prediction summary</h3>
+                    <div id="csv-summary" class="metric-grid"></div>
+
+
+		<div id="csv-charts" class="csv-charts-grid" hidden>
+			<div class="csv-chart-card">
+			<h4>Churn Prediction Breakdown</h4>
+		<div id="churn-breakdown-chart" class="csv-chart"></div>
+			 </div>
+
+		 <div class="csv-chart-card">
+			 <h4>Customer Risk Distribution</h4>
+				 <div id="risk-distribution-chart" class="csv-chart"></div>
+				 </div>
+
+				 <div class="csv-chart-card csv-chart-card-wide">
+				 <h4>Churn Probability Distribution</h4>
+			<div id="probability-distribution-chart" class="csv-chart"></div>
+			 </div>
+		</div>
+
+
+                    <div class="csv-table-wrapper">
+                        <table id="csv-results-table">
+                            <thead>
+                                <tr>
+                                    <th>Customer ID</th>
+                                    <th>Prediction</th>
+                                    <th>Churn probability</th>
+                                    <th>Risk level</th>
+                                    <th>Actual churn</th>
+                                    <th>Retention Recommendations</th>
+                                </tr>
+                            </thead>
+                            <tbody id="csv-results-body"></tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
 
         </section>

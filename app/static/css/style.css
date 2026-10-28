@@ -1908,3 +1908,365 @@ html[data-theme="dark"] .result-icon {
         box-sizing: border-box;
     }
 }
+
+
+/* 22. CSV BULK PREDICTION */
+
+.csv-upload-panel {
+    margin-top: 24px;
+    min-width: 0;
+}
+
+.csv-upload-help {
+    margin: 12px 0 20px;
+    line-height: 1.7;
+    font-size: 13px;
+    opacity: 0.8;
+}
+
+.csv-file-label {
+    display: block;
+    margin-bottom: 9px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+#csv-file {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    padding: 12px;
+    border: 1px dashed var(--border-color, #cbd5e1);
+    border-radius: 12px;
+    box-sizing: border-box;
+    cursor: pointer;
+}
+
+#csv-file:focus-visible,
+#csv-prediction-form button:focus-visible {
+    outline: 2px solid var(--accent-color, #6366f1);
+    outline-offset: 3px;
+}
+
+#csv-prediction-form .form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 16px;
+}
+
+#csv-prediction-form button {
+    min-height: 42px;
+}
+
+#csv-status {
+    margin: 14px 0 0;
+    font-size: 13px;
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+#csv-status:empty {
+    display: none;
+}
+
+#csv-results {
+    margin-top: 24px;
+    min-width: 0;
+}
+
+#csv-results h3 {
+    margin-bottom: 16px;
+}
+
+#csv-summary {
+    margin-bottom: 22px;
+}
+
+.csv-table-wrapper {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    border: 1px solid var(--border-color, #e2e8f0);
+    border-radius: 12px;
+    -webkit-overflow-scrolling: touch;
+}
+
+#csv-results-table {
+    width: 100%;
+    min-width: 650px;
+    border-collapse: collapse;
+    font-size: 12px;
+    text-align: left;
+}
+
+#csv-results-table th,
+#csv-results-table td {
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-color, #e2e8f0);
+    white-space: nowrap;
+}
+
+#csv-results-table th {
+    font-weight: 600;
+    background: var(--surface-secondary, #f8fafc);
+}
+
+#csv-results-table tbody tr:last-child td {
+    border-bottom: none;
+}
+
+#csv-results-table tbody tr:hover {
+    background: var(--surface-secondary, #f8fafc);
+}
+
+@media (max-width: 700px) {
+    .csv-upload-panel {
+        margin-top: 18px;
+    }
+
+    #csv-prediction-form .form-actions {
+        flex-direction: column;
+    }
+
+    #csv-prediction-form button {
+        width: 100%;
+    }
+
+    #csv-results-table th,
+    #csv-results-table td {
+        padding: 10px;
+    }
+}
+
+
+/* CSV table headings: readable in dark mode */
+html[data-theme="dark"] #csv-results-table th {
+    background: #1e293b !important;
+    background-color: #1e293b !important;
+    color: #f8fafc !important;
+    border-bottom-color: #475569 !important;
+}
+
+
+/* Interactive CSV analytics charts */
+.csv-charts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin: 24px 0;
+}
+
+.csv-chart-card {
+    min-width: 0;
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow);
+}
+
+.csv-chart-card h4 {
+    margin: 0 0 12px;
+    color: var(--text);
+    font-size: 15px;
+}
+
+.csv-chart-card-wide {
+    grid-column: 1 / -1;
+}
+
+.csv-chart {
+    width: 100%;
+    min-height: 320px;
+}
+
+@media (max-width: 700px) {
+    .csv-charts-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .csv-chart-card-wide {
+        grid-column: auto;
+    }
+
+    .csv-chart {
+        min-height: 280px;
+    }
+}
+
+
+/* Individual SHAP explanation */
+.shap-explanation {
+    margin-top: 24px;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--surface-soft);
+    color: var(--text);
+}
+
+.shap-explanation h4 {
+    margin: 0 0 10px;
+    color: var(--text);
+}
+
+.shap-intro {
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.6;
+}
+
+.shap-feature-list {
+    display: grid;
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.shap-feature-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 14px;
+    align-items: center;
+}
+
+.shap-feature-name {
+    overflow-wrap: anywhere;
+    font-size: 13px;
+}
+
+.shap-feature-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.shap-bar-track {
+    grid-column: 1 / -1;
+    height: 8px;
+    overflow: hidden;
+    border-radius: 999px;
+    background: var(--border);
+}
+
+.shap-bar {
+    height: 100%;
+    border-radius: inherit;
+}
+
+.shap-bar-toward {
+    background: #e05268;
+}
+
+.shap-bar-away {
+    background: #16a580;
+}
+
+
+/* Global SHAP feature importance */
+.shap-global-panel {
+    margin-bottom: 24px;
+}
+
+.global-shap-chart {
+    width: 100%;
+    min-height: 400px;
+    margin-top: 12px;
+}
+
+.shap-global-panel #global-shap-status {
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
+@media (max-width: 700px) {
+    .global-shap-chart {
+        min-height: 350px;
+    }
+}
+
+
+/* Model evaluation section */
+.model-evaluation-panel {
+    margin-top: 24px;
+}
+
+.model-metric-grid {
+    margin-bottom: 24px;
+}
+
+.model-evaluation-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    margin-top: 20px;
+}
+
+.model-evaluation-grid .csv-chart-card {
+    min-width: 0;
+    overflow: hidden;
+}
+
+.evaluation-image {
+    display: block;
+    width: 100%;
+    height: auto;
+    object-fit: contain;
+    border-radius: 10px;
+    margin-top: 16px;
+}
+
+@media (max-width: 800px) {
+    .model-evaluation-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+
+/* XGBoost model insights */
+.xgboost-plots-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+
+.xgboost-plot-card {
+    min-width: 0;
+    overflow: hidden;
+}
+
+.xgboost-plot-card h3 {
+    margin: 0 0 8px;
+}
+
+.xgboost-plot-card p {
+    margin: 0 0 14px;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+.xgboost-plot-card img {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 8px;
+}
+
+@media (max-width: 800px) {
+    .xgboost-plots-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.customer-analysis-column {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+.shap-result-container[hidden] {
+    display: none;
+}

@@ -472,6 +472,77 @@ document.addEventListener("DOMContentLoaded", () => {
     initialiseMetricCounters();
     initialiseScrollReveal();
 
+
+    async function loadShapExplanation(section, customer) {
+        const loading = section.querySelector(".shap-loading");
+
+        try {
+            const response = await fetch("/explain", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(customer)
+            });
+
+            const data = await response.json();
+
+            if (!response.ok) {
+                throw new Error(
+                    data.detail || "Could not calculate SHAP explanations."
+                );
+            }
+
+            loading.remove();
+
+            const note = createElement(
+                "p",
+                "shap-intro",
+                data.interpretation_note
+            );
+            section.append(note);
+
+            const list = createElement("div", "shap-feature-list");
+
+            data.top_features.forEach((item) => {
+                const row = createElement("div", "shap-feature-row");
+                const name = createElement("span", "shap-feature-name", item.feature);
+                const value = createElement(
+                    "span",
+                    "shap-feature-value",
+                    `${item.contribution > 0 ? "+" : ""}${item.contribution.toFixed(4)}`
+                );
+
+                const direction = item.contribution >= 0 ? "toward" : "away";
+                const barTrack = createElement("div", "shap-bar-track");
+                const bar = createElement(
+                    "div",
+                    `shap-bar shap-bar-${direction}`
+                );
+
+                const maxMagnitude = Math.max(
+                    ...data.top_features.map((feature) =>
+                        Math.abs(feature.contribution)
+                    ),
+                    0.0001
+                );
+
+                bar.style.width =
+                    `${Math.abs(item.contribution) / maxMagnitude * 100}%`;
+
+                barTrack.append(bar);
+                row.append(name, value, barTrack);
+                list.append(row);
+            });
+
+            section.append(list);
+        } catch (error) {
+            loading.textContent =
+                `SHAP explanation unavailable: ${error.message}`;
+        }
+    }
+
+
     /* --------------------------------------------------
        DISPLAY PREDICTION RESULTS
     -------------------------------------------------- */
@@ -493,6 +564,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         resultContainer.replaceChildren();
+
+        const shapResultContainer =
+	document.getElementById("shap-result-container");
+
+	if (shapResultContainer) {
+	shapResultContainer.replaceChildren();
+	shapResultContainer.hidden = true;
+	}
         resultPlaceholder.hidden = true;
 
         const heading = createElement("h3", "", "Prediction results");
@@ -541,18 +620,47 @@ document.addEventListener("DOMContentLoaded", () => {
         const meter = createProbabilityMeter(probability, riskLevel);
         const retention = renderRetentionSuggestions(customer, result);
 
-        resultContainer.append(
-            heading,
-            label,
-            outcome,
-            probabilityLabel,
-            probabilityValue,
-            riskBadge,
-            meter,
-            explanation,
-            retention,
-            disclaimer
+
+        const shapSection = createElement("section", "shap-explanation");
+        const shapHeading = createElement(
+            "h4",
+            "",
+            "Why did the model make this prediction?"
         );
+
+        const shapIntro = createElement(
+            "p",
+            "shap-intro",
+            "Feature contributions explain which inputs push the model's raw score toward or away from churn."
+        );
+
+        const shapLoading = createElement(
+            "p",
+            "shap-loading",
+            "Calculating feature contributions..."
+        );
+
+        shapSection.append(shapHeading, shapIntro, shapLoading);
+
+        loadShapExplanation(shapSection, customer);
+
+	resultContainer.append(
+	heading,
+	label,
+	outcome,
+	probabilityLabel,
+	probabilityValue,
+	riskBadge,
+	meter,
+	explanation,
+	retention,
+	disclaimer
+	);
+
+	if (shapResultContainer) {
+	    shapResultContainer.replaceChildren(shapSection);
+	    shapResultContainer.hidden = false;
+	}
 
         resultContainer.hidden = false;
         animateIntoView(resultContainer);
@@ -786,7 +894,345 @@ document.addEventListener("DOMContentLoaded", () => {
             threshold: [0, 0.2, 0.5]
         });
 
+
         sections.forEach((section) => observer.observe(section));
+    }
+
+    /* --------------------------------------------------
+       CSV BULK PREDICTION
+    -------------------------------------------------- */
+    const csvForm = document.getElementById("csv-prediction-form");
+    const csvFileInput = document.getElementById("csv-file");
+    const csvSubmitButton = document.getElementById("csv-submit-button");
+    const csvDownloadButton = document.getElementById("csv-download-button");
+    const csvStatus = document.getElementById("csv-status");
+    const csvResults = document.getElementById("csv-results");
+    const csvSummary = document.getElementById("csv-summary");
+    const csvResultsBody = document.getElementById("csv-results-body");
+
+    const csvCharts = document.getElementById("csv-charts");
+
+    function renderCsvCharts(results) {
+        if (!csvCharts || !window.Plotly || !results.length) {
+            return;
+        }
+
+        const isDark = root.dataset.theme === "dark";
+        const textColor = isDark ? "#edf1fa" : "#172033";
+        const gridColor = isDark ? "#30384b" : "#e1e6f0";
+        const backgroundColor = isDark ? "#191f30" : "#ffffff";
+
+        const predictions = {
+            "Churn": results.filter(
+                (item) => item.prediction === "Churn"
+            ).length,
+            "No Churn": results.filter(
+                (item) => item.prediction === "No Churn"
+            ).length
+        };
+
+        const risks = {
+            "Low": results.filter(
+                (item) => item.risk_level === "Low"
+            ).length,
+            "Medium": results.filter(
+                (item) => item.risk_level === "Medium"
+            ).length,
+            "High": results.filter(
+                (item) => item.risk_level === "High"
+            ).length
+        };
+
+        const probabilities = results
+            .map((item) => Number(item.churn_probability) * 100)
+            .filter((value) => Number.isFinite(value));
+
+        const commonLayout = {
+            autosize: true,
+            paper_bgcolor: backgroundColor,
+            plot_bgcolor: backgroundColor,
+            font: {
+                color: textColor,
+                family: "Arial, sans-serif"
+            },
+            margin: { t: 20, r: 20, b: 45, l: 45 },
+            legend: { orientation: "h", y: -0.15 }
+        };
+
+        const config = {
+            responsive: true,
+            displaylogo: false
+        };
+
+        const breakdownElement =
+            document.getElementById("churn-breakdown-chart");
+
+        const riskElement =
+            document.getElementById("risk-distribution-chart");
+
+        const probabilityElement =
+            document.getElementById("probability-distribution-chart");
+
+        const plots = [
+            Plotly.react(
+                breakdownElement,
+                [{
+                    type: "pie",
+                    labels: Object.keys(predictions),
+                    values: Object.values(predictions),
+                    hole: 0.55,
+                    textinfo: "label+percent",
+                    hovertemplate:
+                        "%{label}: %{value} customers<extra></extra>"
+                }],
+                {
+                    ...commonLayout,
+                    showlegend: true
+                },
+                config
+            ),
+
+            Plotly.react(
+                riskElement,
+                [{
+                    type: "bar",
+                    x: Object.keys(risks),
+                    y: Object.values(risks),
+                    marker: {
+                        color: ["#16a580", "#e99a35", "#e05268"]
+                    },
+                    hovertemplate:
+                        "%{x}: %{y} customers<extra></extra>"
+                }],
+                {
+                    ...commonLayout,
+                    xaxis: {
+                        title: "Risk level",
+                        color: textColor
+                    },
+                    yaxis: {
+                        title: "Customers",
+                        color: textColor,
+                        gridcolor: gridColor,
+                        rangemode: "tozero"
+                    }
+                },
+                config
+            ),
+
+            Plotly.react(
+                probabilityElement,
+                [{
+                    type: "histogram",
+                    x: probabilities,
+                    nbinsx: 15,
+                    marker: {
+                        color: isDark ? "#938bff" : "#635bdb"
+                    },
+                    hovertemplate:
+                        "Probability: %{x:.1f}%<br>" +
+                        "Customers: %{y}<extra></extra>"
+                }],
+                {
+                    ...commonLayout,
+                    xaxis: {
+                        title: "Predicted churn probability (%)",
+                        range: [0, 100],
+                        color: textColor,
+                        gridcolor: gridColor
+                    },
+                    yaxis: {
+                        title: "Customers",
+                        color: textColor,
+                        gridcolor: gridColor,
+                        rangemode: "tozero"
+                    }
+                },
+                config
+            )
+        ];
+
+        csvCharts.hidden = false;
+
+        Promise.all(plots).catch((error) => {
+            console.error("Unable to render CSV charts:", error);
+        });
+    }
+
+
+    let latestCsvResults = [];
+
+    if (csvForm) {
+        csvForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+
+            const file = csvFileInput.files[0];
+
+            if (!file) {
+                csvStatus.textContent = "Please select a CSV file.";
+                return;
+            }
+
+            if (!file.name.toLowerCase().endsWith(".csv")) {
+                csvStatus.textContent = "Please select a file with a .csv extension.";
+                return;
+            }
+
+            if (file.size > 5 * 1024 * 1024) {
+                csvStatus.textContent = "The maximum upload size is 5 MB.";
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append("file", file);
+
+            csvSubmitButton.disabled = true;
+            csvStatus.textContent = "Analyzing customers…";
+            csvResults.hidden = true;
+            csvDownloadButton.hidden = true;
+            csvSummary.replaceChildren();
+            csvResultsBody.replaceChildren();
+
+            try {
+                const response = await fetch("/predict/csv", {
+                    method: "POST",
+                    body: formData
+                });
+
+                const data = await response.json();
+
+                if (!response.ok) {
+                    const detail = data.detail;
+                    const message = typeof detail === "string"
+                        ? detail
+                        : detail?.message || "CSV prediction failed.";
+                    throw new Error(message);
+                }
+
+                latestCsvResults = data.results || [];
+
+                renderCsvCharts(latestCsvResults);
+
+                const summaryItems = [
+                    ["Rows processed", data.rows_processed],
+                    ["Predicted churn", data.summary.predicted_churn],
+                    ["High risk", data.summary.high_risk],
+                    ["Medium risk", data.summary.medium_risk],
+                    ["Low risk", data.summary.low_risk]
+                ];
+
+                summaryItems.forEach(([label, value]) => {
+                    const card = document.createElement("article");
+                    card.className = "metric-card";
+
+                    const heading = document.createElement("div");
+                    heading.className = "metric-label";
+                    heading.textContent = label;
+
+                    const number = document.createElement("strong");
+                    number.className = "metric-value";
+                    number.textContent = String(value);
+
+                    card.append(heading, number);
+                    csvSummary.appendChild(card);
+                });
+
+                latestCsvResults.forEach((item) => {
+                    const row = document.createElement("tr");
+
+
+		const values = [
+			item.customerID ?? item.row_number ?? "—",
+			item.prediction,
+			`${(Number(item.churn_probability) * 100).toFixed(2)}%`,
+			item.risk_level,
+			item.actual_Churn ?? "—",
+			Array.isArray(item.retention_recommendations)
+		        ? item.retention_recommendations.join(" ")
+		: "No recommendations available"
+			];
+
+                    values.forEach((value) => {
+                        const cell = document.createElement("td");
+                        cell.textContent = String(value);
+                        row.appendChild(cell);
+                    });
+
+                    csvResultsBody.appendChild(row);
+                });
+
+                csvResults.hidden = false;
+                csvDownloadButton.hidden = latestCsvResults.length === 0;
+                csvStatus.textContent =
+                    `Successfully analyzed ${data.rows_processed} customers.`;
+
+            } catch (error) {
+                csvStatus.textContent =
+                    error.message || "Unable to connect to the prediction service.";
+            } finally {
+                csvSubmitButton.disabled = false;
+            }
+        });
+
+        csvDownloadButton.addEventListener("click", () => {
+            if (!latestCsvResults.length) {
+                return;
+            }
+
+
+		const columns = [
+			"customerID",
+			"row_number",
+			"prediction",
+			"churn_probability",
+			"risk_level",
+			"actual_Churn",
+			"retention_recommendations"
+			];
+
+
+            const csvEscape = (value) => {
+                const text = String(value ?? "");
+                return `"${text.replace(/"/g, '""')}"`;
+            };
+
+            const header = columns.filter((column) =>
+                latestCsvResults.some((row) =>
+                    Object.prototype.hasOwnProperty.call(row, column)
+                )
+            );
+
+            const lines = [
+                header.map(csvEscape).join(","),
+                ...latestCsvResults.map((row) =>
+
+		header.map((column) => {
+			const value = row[column];
+
+			return csvEscape(
+			column === "retention_recommendations" && Array.isArray(value)
+			? value.join(" | ")
+			: value
+			);
+			}).join(",")
+
+                )
+            ];
+
+            const blob = new Blob(
+                [lines.join("\r\n")],
+                { type: "text/csv;charset=utf-8;" }
+            );
+
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = "churn_predictions.csv";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+        });
     }
 });
 

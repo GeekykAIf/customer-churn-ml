@@ -2,23 +2,24 @@
 
 ## Project Information
 
-**Course:** CSBS-3  
-**Group:** Group-12  
-**Project Type:** Mini Project  
-**Academic Year:** 2026-27
+- **Course:** CSBS-3
+- **Group:** Group-12
+- **Project Type:** Mini Project
+- **Academic Year:** 2026–27
+- **Application Name:** ChurnGuard
 
 ## Project Objective
 
 The objective of this project is to develop a machine learning-based customer churn prediction system that estimates the likelihood of a customer leaving a service.
 
-The proposed system will also classify customers according to churn risk and provide an explanation of important factors associated with the prediction. A retention recommendation module will be developed to suggest possible customer-retention actions.
+The system predicts churn probability, classifies customers according to churn risk, explains individual predictions using SHAP, and supports bulk customer analysis through CSV uploads. A retention recommendation module is intended to suggest possible customer-retention actions.
 
 ## Dataset
 
 The project uses the Telco Customer Churn dataset containing:
 
 - 7,043 customer records
-- 21 attributes
+- 21 original attributes
 - Demographic information
 - Customer tenure
 - Service information
@@ -28,11 +29,9 @@ The project uses the Telco Customer Churn dataset containing:
 
 The target variable is `Churn`.
 
-## Current Progress
+## Exploratory Data Analysis
 
-### Completed: Data Understanding and Exploratory Data Analysis
-
-The following activities have been completed:
+The completed EDA phase included:
 
 1. Dataset acquisition and loading
 2. Dataset structure and data-type analysis
@@ -49,98 +48,261 @@ The following activities have been completed:
 13. Technical support analysis
 14. Senior-citizen churn analysis
 
-## Preliminary Findings
+### Preliminary Findings
 
-Initial EDA indicates that:
+Initial EDA indicated that:
 
-- Approximately 26.54% of customers have churned.
-- Customers with shorter tenure show higher observed churn rates.
-- Month-to-month contract customers show substantially higher churn rates than customers with longer contracts.
-- Churned customers generally show higher monthly charges.
-- Electronic-check users show a comparatively high observed churn rate.
-- Fiber-optic customers show higher observed churn than DSL customers.
-- Customers without online security or technical support show higher observed churn.
-- Senior customers show a higher observed churn rate than non-senior customers.
+- Approximately 26.54% of customers had churned.
+- Customers with shorter tenure showed higher observed churn rates.
+- Month-to-month contract customers showed substantially higher churn rates than customers with longer contracts.
+- Churned customers generally showed higher monthly charges.
+- Electronic-check users showed a comparatively high observed churn rate.
+- Fiber-optic customers showed higher observed churn than DSL customers.
+- Customers without online security or technical support showed higher observed churn.
+- Senior customers showed a higher observed churn rate than non-senior customers.
 
-These observations represent associations found in the dataset and do not by themselves establish causation.
+These observations represent associations in the dataset and do not, by themselves, establish causation.
 
-## Next Steps
+## Data Preprocessing
 
-1. Data preprocessing
-2. Missing-value handling
-3. Feature encoding
-4. Train-test split
-5. Class imbalance handling
-6. Feature engineering
-7. Machine learning model training
-8. Model comparison and evaluation
-9. Hyperparameter tuning
-10. Final model selection
-11. Churn probability estimation
-12. Customer risk classification
-13. Prediction explanation
-14. Retention recommendation module
-15. Dashboard/application development
-16. Testing and deployment
-17. Final documentation
+The preprocessing workflow includes:
 
-## Planned Machine Learning Models
+- Handling missing values in `TotalCharges`
+- Converting `TotalCharges` to a numeric data type
+- Separating input features and the target variable
+- Splitting the data into training and testing sets
+- Imputing missing numeric and categorical values
+- Standardizing numerical features
+- One-hot encoding categorical features
 
-The project will investigate multiple classification models, including:
+The processed dataset contains 46 features after transformation.
+
+### Dataset Split
+
+| Dataset | Records |
+|---|---:|
+| Training set | 5,634 |
+| Testing set | 1,409 |
+| Total | 7,043 |
+
+## Machine Learning Models
+
+The following classification models were trained and evaluated:
 
 - Logistic Regression
 - Decision Tree
 - Random Forest
 - Gradient Boosting
-- XGBoost / LightGBM where appropriate
+- K-Nearest Neighbors (KNN)
+- Support Vector Machine (SVM)
+- Naive Bayes
+- AdaBoost
+- XGBoost
+- LightGBM
+- CatBoost
 
-Models will be evaluated using:
+### Evaluation Metrics
 
+Models were evaluated using:
+
+- Accuracy
 - Precision
 - Recall
 - F1-score
 - ROC-AUC
 - Confusion Matrix
 
+XGBoost was selected as the model used by the current application.
+
+### XGBoost Test-Set Performance
+
+| Metric | Score |
+|---|---:|
+| Accuracy | 80.91% |
+| Precision | 68.29% |
+| Recall | 52.41% |
+| F1-score | 59.30% |
+| ROC-AUC | 84.68% |
+
+These values represent the recorded test-set evaluation results. They do not guarantee the same performance on new customer data.
+
+### Cross-Validation
+
+XGBoost was evaluated using five-fold cross-validation.
+
+- **Mean ROC-AUC:** 0.8465
+- **Standard deviation:** 0.0103
+
+## ChurnGuard Application
+
+ChurnGuard provides a web interface for customer churn prediction.
+
+### Implemented Features
+
+- Individual customer churn prediction
+- Churn probability display
+- Churn / No Churn prediction result
+- Customer churn-risk classification
+- Individual prediction explanations using SHAP
+- Bulk customer prediction through CSV uploads
+- Bulk analysis visualizations
+- Model performance summary
+- XGBoost model insight visualizations
+
+### Model Explainability
+
+The application uses SHAP to explain individual predictions made by the selected XGBoost model.
+
+The SHAP beeswarm visualization shows how feature values influence predictions across customers. It is explicitly labelled as an XGBoost SHAP beeswarm plot.
+
+The individual explanation presents feature contributions that push the model output toward or away from churn. These contributions use the model's raw output margin and should not be interpreted directly as percentage-point changes in churn probability.
+
+### Model at a Glance
+
+The dashboard displays five evaluation metrics:
+
+- Accuracy
+- Precision
+- Recall
+- F1-score
+- ROC-AUC
+
+### CSV Testing
+
+Three reusable CSV test datasets are stored in `test_data/`:
+
+| File | Number of customers |
+|---|---:|
+| `churn_test.csv` | 3 |
+| `churn_test_2.csv` | 10 |
+| `churn_test_100.csv` | 100 |
+
+The CSV upload workflow has been tested successfully with the three-customer dataset.
+
+These test files contain sampled customer features from the original dataset, excluding customer IDs and actual churn labels. They are intended for testing the prediction workflow, not for independent model evaluation.
+
+## Technology Stack
+
+- **Programming Language:** Python
+- **Machine Learning:** Scikit-learn, XGBoost, LightGBM, CatBoost
+- **Data Processing:** Pandas, NumPy
+- **Model Explainability:** SHAP
+- **Backend:** FastAPI
+- **Frontend:** HTML, CSS, JavaScript
+- **Data Visualization:** Plotly and generated model evaluation plots
+- **Model Persistence:** Joblib
+
 ## Project Workflow
 
-Customer Data  
-↓  
-Data Cleaning  
-↓  
-Exploratory Data Analysis  
-↓  
-Feature Engineering  
-↓  
-Data Preprocessing  
-↓  
-Class Imbalance Handling  
-↓  
-Model Training  
-↓  
-Model Comparison  
-↓  
-Final Model Selection  
-↓  
-Churn Probability  
-↓  
-Risk Classification  
-↓  
-Prediction Explanation  
-↓  
-Retention Recommendation  
-↓  
-Dashboard / Application
+Customer Dataset
+↓
+Data Understanding and EDA
+↓
+Data Cleaning and Preprocessing
+↓
+Feature Encoding and Scaling
+↓
+Train-Test Split
+↓
+Model Training
+↓
+Model Comparison and Evaluation
+↓
+XGBoost Model Selection
+↓
+Churn Probability Prediction
+↓
+Customer Risk Classification
+↓
+SHAP Prediction Explanation
+↓
+CSV-Based Bulk Analysis
+↓
+ChurnGuard Dashboard
+
+## Running the Application Locally
+
+### 1. Clone or open the project
+
+```bash
+cd ~/customer-churn-ml
+```
+
+### 2. Activate the virtual environment
+
+```bash
+source venv/bin/activate
+```
+
+### 3. Start the FastAPI server
+
+```bash
+uvicorn app.main:app --reload
+```
+
+### 4. Open the application
+
+Visit:
+
+`http://127.0.0.1:8000/`
+
+### 5. Run tests
+
+If the project's test dependencies are installed, run:
+
+```bash
+python -m pytest -q
+```
+
+## Project Structure
+
+```text
+customer-churn-ml/
+├── app/
+│   ├── main.py
+│   ├── templates/
+│   └── static/
+├── data/
+│   └── telco_customer_churn.csv
+├── figures/
+├── models/
+│   └── xgboost_churn_pipeline.joblib
+├── notebooks/
+├── reports/
+├── test_data/
+│   ├── churn_test.csv
+│   ├── churn_test_2.csv
+│   └── churn_test_100.csv
+├── tests/
+├── venv/
+└── README.md
+```
+
+The structure above summarizes the principal project components; some directories may contain additional files.
 
 ## Team
 
 | Member | Responsibility |
+|---|---|
 | Ronit Kumar Sinha | Data Understanding & EDA |
 | Nilanjan Dey | Data Preprocessing & Feature Engineering |
 | Akash Mitra | ML Modeling & Evaluation |
 | Archismita Palit | ML Integration & Backend |
 | Kaif Kamal | ML Analysis, Risk/Explanation, Frontend & Testing |
 
-## Note
+## Future Improvements
 
-The current repository represents the initial Data Understanding and EDA phase of the project. Machine learning modeling and application development are planned as the next stages.
+- Improve recall and F1-score through threshold tuning and further model experimentation.
+- Evaluate model performance on additional unseen customer data.
+- Refine customer-risk classification and calibration.
+- Develop and validate retention recommendations.
+- Add more robust CSV validation and error handling.
+- Complete deployment and document the deployment process.
+- Improve automated testing and application documentation.
+
+## Important Notes
+
+- Model metrics reported here are from the recorded test-set evaluation.
+- Risk scores are model estimates, not guarantees of future customer behaviour.
+- SHAP contributions explain model output and do not establish causation.
+- The test CSV files are derived from the original dataset and should not be treated as independent evaluation data.
