@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#f6f7fb">
+    <title>ChurnGuard — Customer Intelligence</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/auth.css">
+    <script>
+        try { const theme = localStorage.getItem("churnguard-theme"); if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme; } catch (error) {}
+    </script>
+</head>
+<body class="auth-shell">
+    <main class="public-landing">
+        <button class="theme-toggle auth-theme-toggle" id="theme-toggle" type="button" aria-label="Switch theme">Toggle theme</button>
+        <a class="brand" href="/" aria-label="ChurnGuard home">
+            <span class="brand-logo">C</span><span class="brand-copy"><strong>ChurnGuard</strong><small>Customer intelligence</small></span>
+        </a>
+        <div class="landing-content">
+            <p class="eyebrow">CUSTOMER RETENTION INTELLIGENCE</p>
+            <h1>Understand churn.<br><span>Make better decisions.</span></h1>
+            <p>Estimate churn probability, assess customer risk, and explore practical retention actions with ChurnGuard’s prediction tools.</p>
+            <div class="landing-actions">
+                <a class="primary-button" href="/login">Sign in</a>
+                <a class="secondary-button" href="/register">Create an account</a>
+            </div>
+        </div>
+        <footer class="auth-footer">ChurnGuard · Customer intelligence</footer>
+    </main>
+<script>
+    document.getElementById("theme-toggle").addEventListener("click", () => {
+        const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+        document.documentElement.dataset.theme = theme;
+        try { localStorage.setItem("churnguard-theme", theme); } catch (error) {}
+    });
+</script>
+</body>
+</html>

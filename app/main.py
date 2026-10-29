@@ -9,10 +9,17 @@ import numpy as np
 import pandas as pd
 import shap
 
-from fastapi import FastAPI, HTTPException, UploadFile, File
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.auth.database import get_db
+from app.auth.models import PredictionRecord, PredictionRun, User
+from app.auth.routes import current_user, csrf_user, router as auth_router
+from app.auth.security import SESSION_COOKIE, lookup_session
 
 
 # --------------------------------------------------
@@ -28,6 +35,9 @@ app = FastAPI(
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = PROJECT_ROOT / "models" / "xgboost_churn_pipeline.joblib"
 HTML_PATH = PROJECT_ROOT / "app" / "templates" / "index.html"
+LANDING_PATH = PROJECT_ROOT / "app" / "templates" / "landing.html"
+AUTH_PAGE_PATH = PROJECT_ROOT / "app" / "templates" / "auth.html"
+ACCOUNT_PAGE_PATH = PROJECT_ROOT / "app" / "templates" / "account.html"
 METRICS_PATH = PROJECT_ROOT / "reports" / "model_comparison.csv"
 
 app.mount(
@@ -35,6 +45,11 @@ app.mount(
     StaticFiles(directory=PROJECT_ROOT / "app" / "static"),
     name="static",
 )
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(_request: Request, _exc: SQLAlchemyError):
+    return JSONResponse(status_code=503, content={"detail": "Authentication storage is temporarily unavailable."})
 
 # Telco customer input schema expected by the trained pipeline.
 NUMERIC_COLUMNS = ["tenure", "MonthlyCharges", "TotalCharges"]
@@ -363,11 +378,67 @@ def validate_csv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
 # Routes
 # --------------------------------------------------
 
+def persist_prediction_history(db: Session, user: User, prediction_type: str, predictions: list[dict]) -> None:
+    """Persist minimal prediction metadata; never store input rows or IDs."""
+    run = PredictionRun(user_id=user.id, prediction_type=prediction_type, row_count=len(predictions))
+    db.add(run)
+    try:
+        db.flush()
+        for item in predictions:
+            db.add(PredictionRecord(
+                run_id=run.id,
+                prediction=item["prediction"],
+                churn_probability=float(item["churn_probability"]),
+                risk_level=item["risk_level"],
+                recommendations=item.get("retention_recommendations", [])[:10],
+            ))
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        raise HTTPException(status_code=503, detail="Prediction completed but history could not be saved. Please retry.") from exc
+
+
+def read_page(path: Path, title: str) -> str:
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail=f"{title} page not found.")
+    return path.read_text(encoding="utf-8")
+
+
 @app.get("/", response_class=HTMLResponse)
 def home():
-    if not HTML_PATH.is_file():
-        raise HTTPException(status_code=404, detail="Homepage not found.")
-    return HTML_PATH.read_text(encoding="utf-8")
+    return read_page(LANDING_PATH, "Landing")
+
+
+@app.get("/login", response_class=HTMLResponse)
+@app.get("/register", response_class=HTMLResponse)
+@app.get("/forgot-password", response_class=HTMLResponse)
+@app.get("/reset-password", response_class=HTMLResponse)
+def auth_page():
+    return read_page(AUTH_PAGE_PATH, "Authentication")
+
+
+def protected_page(path: Path, request: Request, db: Session) -> Response | str:
+    if lookup_session(db, request.cookies.get(SESSION_COOKIE)) is None:
+        return RedirectResponse(url="/login?next=%2Fdashboard", status_code=303)
+    return read_page(path, "Application")
+
+
+@app.get("/dashboard", response_class=HTMLResponse)
+def dashboard(request: Request, db: Session = Depends(get_db)):
+    return protected_page(HTML_PATH, request, db)
+
+
+@app.get("/profile", response_class=HTMLResponse)
+def profile_page(request: Request, db: Session = Depends(get_db)):
+    return protected_page(ACCOUNT_PAGE_PATH, request, db)
+
+
+@app.get("/history", response_class=HTMLResponse)
+def history_page(request: Request, db: Session = Depends(get_db)):
+    page = protected_page(ACCOUNT_PAGE_PATH, request, db)
+    if isinstance(page, str):
+        return page.replace('data-view="profile"', 'data-view="history"', 1)
+    return page
 
 
 @app.get("/health")
@@ -379,24 +450,28 @@ def health_check():
 
 
 @app.post("/predict")
-def predict_churn(customer: CustomerData):
+def predict_churn(customer: CustomerData, user: User = Depends(csrf_user), db: Session = Depends(get_db)):
     """Predict churn for one customer, retaining existing response fields."""
     try:
         customer.validate_categories()
         customer_df = pd.DataFrame([customer.model_dump()])[MODEL_COLUMNS]
-        return predict_dataframe(customer_df)[0]
+        result = predict_dataframe(customer_df)[0]
+        persist_prediction_history(db, user, "individual", [result])
+        return result
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        print(f"Prediction error: {exc}")
+        print("Prediction failed.")
         raise HTTPException(
             status_code=500,
-            detail="Prediction failed. Check server logs.",
+            detail="Prediction failed. Please try again later.",
         ) from exc
 
 
 @app.post("/explain")
-def explain_churn(customer: CustomerData):
+def explain_churn(customer: CustomerData, user: User = Depends(csrf_user), db: Session = Depends(get_db)):
     """Explain an individual customer's churn prediction using SHAP."""
     try:
         customer.validate_categories()
@@ -434,7 +509,7 @@ def explain_churn(customer: CustomerData):
 
         probability = float(model.predict_proba(customer_df)[0][1])
 
-        return {
+        result = {
             "prediction": (
                 "Churn"
                 if probability >= CLASSIFICATION_THRESHOLD
@@ -452,19 +527,23 @@ def explain_churn(customer: CustomerData):
                 "are not percentage-point changes in churn probability."
             ),
         }
+        persist_prediction_history(db, user, "explanation", [{**result, "retention_recommendations": []}])
+        return result
 
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        print(f"SHAP explanation error: {exc}")
+        print("SHAP explanation failed.")
         raise HTTPException(
             status_code=500,
-            detail="Could not explain this prediction. Check server logs.",
+            detail="Could not explain this prediction. Please try again later.",
         ) from exc
 
 
 @app.get("/shap/global")
-def global_shap_importance():
+def global_shap_importance(user: User = Depends(current_user)):
     """Return global feature importance using mean absolute SHAP values."""
     try:
         dataset_path = PROJECT_ROOT / "data" / "telco_customer_churn.csv"
@@ -511,7 +590,7 @@ def global_shap_importance():
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"Global SHAP error: {exc}")
+        print("Global SHAP calculation failed.")
         raise HTTPException(
             status_code=500,
             detail="Could not calculate global feature importance.",
@@ -519,7 +598,7 @@ def global_shap_importance():
 
 
 @app.post("/predict/csv")
-async def predict_csv(file: UploadFile = File(...)):
+async def predict_csv(file: UploadFile = File(...), user: User = Depends(csrf_user), db: Session = Depends(get_db)):
     """Predict churn for multiple customers from a compatible CSV file."""
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a .csv file.")
@@ -553,6 +632,7 @@ async def predict_csv(file: UploadFile = File(...)):
 
     features = validate_csv_dataframe(uploaded_df)
     predictions = predict_dataframe(features)
+    persist_prediction_history(db, user, "bulk", predictions)
 
     results_df = pd.DataFrame(predictions)
     if "customerID" in uploaded_df.columns:
@@ -577,7 +657,7 @@ async def predict_csv(file: UploadFile = File(...)):
 
 
 @app.post("/validate/csv")
-async def validate_csv(file: UploadFile = File(...)):
+async def validate_csv(file: UploadFile = File(...), user: User = Depends(csrf_user)):
     """Validate an upload without running model inference."""
     if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Please upload a .csv file.")
@@ -612,7 +692,7 @@ def csv_template():
 
 
 @app.get("/metrics")
-def get_metrics():
+def get_metrics(user: User = Depends(current_user)):
     """Return the saved model comparison report, not live retraining metrics."""
     if not METRICS_PATH.is_file():
         raise HTTPException(status_code=404, detail="Model metrics report not found.")
@@ -629,3 +709,6 @@ def get_metrics():
             detail="Could not read model metrics report.",
         ) from exc
 
+
+
+app.include_router(auth_router)

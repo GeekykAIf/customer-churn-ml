@@ -306,3 +306,54 @@ The structure above summarizes the principal project components; some directorie
 - Risk scores are model estimates, not guarantees of future customer behaviour.
 - SHAP contributions explain model output and do not establish causation.
 - The test CSV files are derived from the original dataset and should not be treated as independent evaluation data.
+
+## Authentication, PostgreSQL, and prediction history
+
+ChurnGuard uses PostgreSQL-backed user accounts and revocable server-side sessions. Passwords are hashed with Argon2id through `pwdlib`. Email verification is not implemented; registration creates an active account that can sign in immediately. The browser receives a signed, opaque session cookie marked `HttpOnly`, `SameSite=Lax`, and `Secure` when `APP_ENV=production`. The database stores only a SHA-256 hash of the session cookie. CSRF tokens are signed, bound to the session, returned to frontend code only when requested, and required in `X-CSRF-Token` on protected state-changing requests. Authentication secrets and database/email settings are read from environment variables; none are stored in browser storage.
+
+### Public and protected routes
+
+Public routes are `/` (landing page), `/login`, `/register`, `/forgot-password`, `/reset-password`, `/health`, `/static/*`, and `/predict/csv/template`. The health response contains only model availability. `/dashboard`, `/profile`, `/history`, all `/auth/history` operations, `/auth/me`, `/auth/csrf`, `/predict`, `/predict/csv`, `/validate/csv`, `/explain`, `/shap/global`, and `/metrics` require an authenticated session; state-changing protected requests also require CSRF validation. Browser page requests redirect to sign-in; protected API requests return HTTP 401.
+
+### Database schema and migration workflow
+
+Alembic migrations create these tables; the application never creates production tables during startup:
+
+- `users`: UUID, normalized unique email, Argon2id password hash, active status, and creation time.
+- `auth_sessions`: hashed opaque session token, hashed CSRF value, user foreign key, creation and expiry times. User and expiry indexes support lookups and cleanup.
+- `password_reset_tokens`: hashed single-use token, user foreign key, creation/expiry times, and used time; user and expiry indexes.
+- `prediction_runs`: owner foreign key, individual/bulk/explanation type, row count, timestamp; indexed by owner and time.
+- `prediction_records`: run foreign key, label, churn probability, risk class, and limited recommendation text. No uploaded CSV, feature values, customer IDs, or supplied `Churn` labels are retained.
+- `auth_rate_limits`: hashed IP/email scope, window start, and hit count. Raw IP and email rate-limit keys are not stored.
+
+Configure `DATABASE_URL` with a PostgreSQL URL (the `postgres://` and `postgresql://` schemes are normalized to psycopg 3). To apply migrations, run `alembic upgrade head`. Inspect the current revision with `alembic current`. Before a production rollback, take and verify a database backup; `alembic downgrade -1` removes the objects in the selected migration and can delete account/session/history data. The initial migration can be fully reversed with `alembic downgrade base`.
+
+### Environment configuration
+
+Copy `.env.example` to `.env` and replace placeholders locally. `.env` is ignored by Git. Required values are:
+
+- `DATABASE_URL`: PostgreSQL connection URL.
+- `AUTH_SECRET_KEY`: at least 32 random bytes; generate locally with `openssl rand -hex 32`.
+- `APP_ENV`: `development` locally; set to `production` behind HTTPS. Production authentication rejects non-PostgreSQL database URLs and sets secure cookies.
+
+`SESSION_TTL_SECONDS` defaults to 12 hours and `RESET_TTL_SECONDS` to 30 minutes. `PUBLIC_BASE_URL` must be an HTTPS origin in production and is used to construct reset links. `AUTH_EXPOSE_RESET_TOKEN` defaults to false. For local reset testing only, explicitly set `APP_ENV=development` and `AUTH_EXPOSE_RESET_TOKEN=true`; the local reset page then displays a link returned only in development mode. Production never returns reset tokens.
+
+SMTP delivery requires `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM_EMAIL`, and provider credentials in `SMTP_USERNAME` and `SMTP_PASSWORD` where needed. `SMTP_STARTTLS` and `SMTP_USE_TLS` control transport security. Until a real SMTP provider is configured and delivery is verified, password-reset email delivery is not available; the API still returns the same generic response for known and unknown addresses. Automated tests mock the mail sender and do not send email.
+
+### Local setup
+
+Provision a local PostgreSQL database and user, then configure `.env` with that local URL and the values above. From the repository root:
+
+```bash
+source venv/bin/activate
+pip install -r requirements.txt
+set -a
+source .env
+set +a
+alembic upgrade head
+uvicorn app.main:app --reload
+```
+
+Open `http://127.0.0.1:8000/`, choose **Create an account**, and sign in. History is associated with the authenticated user, paginated, and deletable by that user. Each run stores only prediction outputs and limited recommendations. History remains until that user deletes it or the database retention policy is applied; there is no automatic history-expiration job yet. If prediction succeeds but the history transaction fails, ChurnGuard returns HTTP 503 and does not report a successful response.
+
+Run automated tests with `venv/bin/python -m pytest -q`. The test suite uses a separate in-memory SQLite database and mocked email; it never uses production data. For a Render deployment later, provision PostgreSQL separately, configure the required secrets and HTTPS URL in the service environment, configure a verified SMTP provider, and apply migrations as a deliberate release/pre-deploy step. No Render settings or production resources were changed for this implementation.

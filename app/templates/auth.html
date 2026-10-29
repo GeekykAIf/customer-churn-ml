@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#f6f7fb">
+    <title>ChurnGuard Account</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/auth.css">
+    <script src="/static/js/auth.js" defer></script>
+</head>
+<body class="auth-shell">
+    <main class="auth-card" id="auth-page">
+        <button class="theme-toggle auth-theme-toggle" id="theme-toggle" type="button" aria-label="Switch theme">Toggle theme</button>
+        <a class="brand auth-brand" href="/">
+            <span class="brand-logo">C</span><span class="brand-copy"><strong>ChurnGuard</strong><small>Customer intelligence</small></span>
+        </a>
+        <p class="eyebrow" id="auth-eyebrow">SECURE ACCOUNT ACCESS</p>
+        <h1 id="auth-title">Sign in</h1>
+        <p class="auth-description" id="auth-description">Sign in to continue to ChurnGuard.</p>
+        <form id="auth-form" novalidate>
+            <div class="auth-field" id="email-field">
+                <label for="email">Email address</label>
+                <input id="email" name="email" type="email" autocomplete="email" maxlength="320" required>
+            </div>
+            <div class="auth-field" id="password-field">
+                <label for="password">Password</label>
+                <input id="password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+            </div>
+            <div class="auth-field" id="new-password-field" hidden>
+                <label for="new-password">New password</label>
+                <input id="new-password" name="new-password" type="password" autocomplete="new-password" maxlength="128">
+                <small>Use at least 12 characters.</small>
+            </div>
+            <button class="primary-button auth-submit" id="auth-submit" type="submit">Sign in</button>
+        </form>
+        <p id="auth-message" class="auth-message" role="status" aria-live="polite"></p>
+        <nav class="auth-links" aria-label="Account links">
+            <a id="auth-link-primary" href="/register">Create an account</a>
+            <a id="auth-link-secondary" href="/forgot-password">Forgot password?</a>
+            <a id="auth-link-back" href="/login" hidden>Back to sign in</a>
+        </nav>
+        <p class="auth-footer"><a href="/">← ChurnGuard home</a></p>
+    </main>
+</body>
+</html>

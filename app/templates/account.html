@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <meta name="theme-color" content="#f6f7fb">
+    <title>ChurnGuard Account</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/auth.css">
+    <script src="/static/js/account.js" defer></script>
+</head>
+<body class="auth-shell" id="account-page" data-view="profile">
+    <main class="account-card">
+        <header class="account-header">
+            <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch theme">Toggle theme</button>
+            <a class="brand" href="/dashboard"><span class="brand-logo">C</span><span class="brand-copy"><strong>ChurnGuard</strong><small>Customer intelligence</small></span></a>
+            <button id="logout-button" class="text-button" type="button">Sign out</button>
+        </header>
+        <nav class="account-nav" aria-label="Account navigation">
+            <a href="/dashboard">Dashboard</a><a href="/history">Prediction history</a><a href="/profile">Profile</a>
+        </nav>
+        <section id="profile-view" hidden>
+            <p class="eyebrow">YOUR ACCOUNT</p><h1>Profile</h1>
+            <p class="account-copy">Signed in as <strong id="profile-email"></strong></p>
+            <p class="account-copy">Account created <time id="profile-created"></time></p>
+            <a href="/forgot-password">Change password</a>
+        </section>
+        <section id="history-view" hidden>
+            <p class="eyebrow">YOUR CHURNGUARD ACTIVITY</p><h1>Prediction history</h1>
+            <p class="account-copy">History stores prediction summaries only. Uploaded customer rows and identifiers are not retained.</p>
+            <p id="history-message" role="status" aria-live="polite"></p>
+            <div id="history-list" class="history-list"></div>
+            <div class="history-pagination"><button id="history-previous" class="secondary-button" type="button">Previous</button><span id="history-page"></span><button id="history-next" class="secondary-button" type="button">Next</button></div>
+        </section>
+    </main>
+</body>
+</html>

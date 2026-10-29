@@ -5,6 +5,45 @@
 
 document.addEventListener("DOMContentLoaded", () => {
     const root = document.documentElement;
+    let csrfToken = null;
+
+    async function authFetch(url, options = {}) {
+        const headers = new Headers(options.headers || {});
+        const method = (options.method || "GET").toUpperCase();
+        if (method !== "GET" && method !== "HEAD") {
+            if (!csrfToken) {
+                const csrfResponse = await fetch("/auth/csrf");
+                if (csrfResponse.status === 401) {
+                    window.location.assign("/login?next=" + encodeURIComponent(window.location.pathname));
+                    throw new Error("Please sign in to continue.");
+                }
+                if (!csrfResponse.ok) throw new Error("Could not prepare a secure request.");
+                csrfToken = (await csrfResponse.json()).csrf_token;
+            }
+            headers.set("X-CSRF-Token", csrfToken);
+        }
+        const response = await fetch(url, { ...options, headers });
+        if (response.status === 401) {
+            window.location.assign("/login?next=" + encodeURIComponent(window.location.pathname));
+        }
+        return response;
+    }
+
+    fetch("/auth/me").then(async (response) => {
+        if (response.ok) {
+            const user = await response.json();
+            const accountLink = document.getElementById("account-email");
+            if (accountLink) accountLink.textContent = user.email;
+        }
+    }).catch(() => {});
+
+    document.getElementById("logout-button")?.addEventListener("click", async () => {
+        try {
+            await authFetch("/auth/logout", { method: "POST" });
+        } finally {
+            window.location.assign("/");
+        }
+    });
 
     const themeToggle = document.getElementById("theme-toggle");
     const themeIcon = document.getElementById("theme-icon");
@@ -477,7 +516,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const loading = section.querySelector(".shap-loading");
 
         try {
-            const response = await fetch("/explain", {
+            const response = await authFetch("/explain", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json"
@@ -741,7 +780,7 @@ document.addEventListener("DOMContentLoaded", () => {
         resultPlaceholder.classList.add("cg-loading-placeholder");
 
         try {
-            const response = await fetch("/predict", {
+            const response = await authFetch("/predict", {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json"
@@ -1118,7 +1157,7 @@ document.addEventListener("DOMContentLoaded", () => {
             try {
                 const formData = new FormData();
                 formData.append("file", file);
-                const response = await fetch(
+                const response = await authFetch(
                     isValidatedFile ? "/predict/csv" : "/validate/csv",
                     {
                     method: "POST",

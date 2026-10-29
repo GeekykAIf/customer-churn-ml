@@ -1,13 +1,15 @@
 
+import csv
 import json
 from io import StringIO
 
+import numpy as np
 import pandas as pd
+from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from app.main import app, MODEL_COLUMNS, risk_level
 
-client = TestClient(app)
 
 
 def sample_csv(rows=3):
@@ -15,7 +17,7 @@ def sample_csv(rows=3):
     return df.to_csv(index=False).encode("utf-8")
 
 
-def test_health_endpoint():
+def test_health_endpoint(client):
     response = client.get("/health")
 
     assert response.status_code == 200
@@ -23,7 +25,7 @@ def test_health_endpoint():
     assert response.json()["model_loaded"] is True
 
 
-def test_metrics_endpoint():
+def test_metrics_endpoint(client):
     response = client.get("/metrics")
 
     assert response.status_code == 200
@@ -33,7 +35,7 @@ def test_metrics_endpoint():
     assert any(item["Model"] == "XGBoost" for item in data["metrics"])
 
 
-def test_single_customer_prediction():
+def test_single_customer_prediction(client):
     df = pd.read_csv("data/telco_customer_churn.csv")
     customer = json.loads(df[MODEL_COLUMNS].head(1).to_json(orient="records"))[0]
 
@@ -46,7 +48,7 @@ def test_single_customer_prediction():
     assert result["risk_level"] in ["Low", "Medium", "High"]
 
 
-def test_csv_prediction_returns_customer_ids_and_summary():
+def test_csv_prediction_returns_customer_ids_and_summary(client):
     response = client.post(
         "/predict/csv",
         files={"file": ("customers.csv", sample_csv(), "text/csv")},
@@ -64,7 +66,7 @@ def test_csv_prediction_returns_customer_ids_and_summary():
     ]) == 3
 
 
-def test_csv_rejects_missing_required_column(monkeypatch):
+def test_csv_rejects_missing_required_column(client, monkeypatch):
     import app.main as main
 
     monkeypatch.setattr(main, "predict_dataframe", lambda _: (_ for _ in ()).throw(AssertionError("inference called")))
@@ -80,7 +82,7 @@ def test_csv_rejects_missing_required_column(monkeypatch):
     assert response.json()["detail"] == {"message": "Missing required columns", "columns": ["tenure"]}
 
 
-def test_csv_rejects_invalid_category():
+def test_csv_rejects_invalid_category(client):
     df = pd.read_csv("data/telco_customer_churn.csv").head(1)
     df.loc[df.index[0], "gender"] = "Unknown"
 
@@ -97,7 +99,7 @@ def test_csv_rejects_invalid_category():
     }
 
 
-def test_csv_accepts_reordered_required_columns_and_ignores_extras(monkeypatch):
+def test_csv_accepts_reordered_required_columns_and_ignores_extras(client, monkeypatch):
     import app.main as main
 
     df = pd.read_csv("data/telco_customer_churn.csv").head(2)
@@ -125,7 +127,59 @@ def test_csv_accepts_reordered_required_columns_and_ignores_extras(monkeypatch):
     assert "irrelevant" not in response.json()["results"][0]
 
 
-def test_csv_rejects_non_csv_filename():
+
+
+def test_authenticated_explanation_keeps_shap_response_and_history(client, monkeypatch):
+    import app.main as main
+
+    df = pd.read_csv("data/telco_customer_churn.csv")
+    customer = json.loads(df[MODEL_COLUMNS].head(1).to_json(orient="records"))[0]
+    monkeypatch.setattr(
+        main,
+        "SHAP_EXPLAINER",
+        lambda transformed: SimpleNamespace(
+            values=np.zeros((1, len(main.SHAP_FEATURE_NAMES))),
+            base_values=np.array([0.0]),
+        ),
+    )
+    response = client.post("/explain", json=customer)
+    assert response.status_code == 200
+    assert response.json()["explanation_method"] == "SHAP"
+    assert len(response.json()["top_features"]) == 10
+    history = client.get("/auth/history").json()["items"]
+    assert history[0]["prediction_type"] == "explanation"
+
+
+def test_authenticated_global_shap_remains_available(client, monkeypatch):
+    import app.main as main
+
+    monkeypatch.setattr(
+        main,
+        "SHAP_EXPLAINER",
+        lambda transformed: SimpleNamespace(
+            values=np.zeros((transformed.shape[0], len(main.SHAP_FEATURE_NAMES)))
+        ),
+    )
+    response = client.get("/shap/global")
+    assert response.status_code == 200
+    assert response.json()["method"] == "mean_absolute_shap"
+    assert response.json()["customers_sampled"] > 0
+
+def test_csv_template_is_public_and_has_expected_headers():
+    response = TestClient(app).get("/predict/csv/template")
+    assert response.status_code == 200
+    assert list(csv.reader(StringIO(response.text))) == [MODEL_COLUMNS]
+
+
+def test_csv_validation_is_authenticated_and_reports_row_count(client):
+    response = client.post(
+        "/validate/csv",
+        files={"file": ("customers.csv", sample_csv(rows=2), "text/csv")},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"valid": True, "rows_processed": 2}
+
+def test_csv_rejects_non_csv_filename(client):
     response = client.post(
         "/predict/csv",
         files={"file": ("customers.txt", sample_csv(), "text/plain")},
