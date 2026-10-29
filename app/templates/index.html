@@ -972,10 +972,29 @@
                 </div>
 
                 <p class="csv-upload-help">
-                    Upload a CSV with the 19 required model input columns.
-                    Optional columns: customerID and Churn.
+                    <strong>CSV Upload Requirements</strong><br>
+                    Only CSV files are accepted. All 19 required feature columns must use the exact names shown below; their order does not matter. Extra columns are allowed and ignored. Missing required columns prevent analysis. Required cells must contain supported values and appropriate types; blank or missing values are rejected with a row-specific message. The pipeline has imputers, but this upload policy requires complete values to avoid silently filling customer attributes. <code>customerID</code> and <code>Churn</code> are optional and are never model inputs. A supplied customerID is retained in results; Churn is shown only as the optional actual label.<br>
                     Maximum file size: 5 MB; maximum rows: 5,000.
                 </p>
+
+                <details class="csv-columns-details">
+                    <summary>View the 19 required columns in model order</summary>
+                    <ol class="csv-columns-list">
+                        <li><code>gender</code></li><li><code>SeniorCitizen</code></li>
+                        <li><code>Partner</code></li><li><code>Dependents</code></li>
+                        <li><code>tenure</code></li><li><code>PhoneService</code></li>
+                        <li><code>MultipleLines</code></li><li><code>InternetService</code></li>
+                        <li><code>OnlineSecurity</code></li><li><code>OnlineBackup</code></li>
+                        <li><code>DeviceProtection</code></li><li><code>TechSupport</code></li>
+                        <li><code>StreamingTV</code></li><li><code>StreamingMovies</code></li>
+                        <li><code>Contract</code></li><li><code>PaperlessBilling</code></li>
+                        <li><code>PaymentMethod</code></li><li><code>MonthlyCharges</code></li>
+                        <li><code>TotalCharges</code></li>
+                    </ol>
+                </details>
+
+                <p class="csv-template-note">Download a header-only template, then add your customer records beneath the column names.</p>
+                <a class="secondary-button csv-template-button" href="/predict/csv/template" download="churnguard_template.csv">Download CSV Template</a>
 
                 <form id="csv-prediction-form">
                     <label for="csv-file" class="csv-file-label">
@@ -996,7 +1015,7 @@
                             class="primary-button"
                             id="csv-submit-button"
                         >
-                            <span>Analyze CSV</span>
+                            <span id="csv-submit-label">Validate CSV</span>
                             <span aria-hidden="true">→</span>
                         </button>
 

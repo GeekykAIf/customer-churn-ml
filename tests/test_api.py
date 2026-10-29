@@ -64,7 +64,10 @@ def test_csv_prediction_returns_customer_ids_and_summary():
     ]) == 3
 
 
-def test_csv_rejects_missing_required_column():
+def test_csv_rejects_missing_required_column(monkeypatch):
+    import app.main as main
+
+    monkeypatch.setattr(main, "predict_dataframe", lambda _: (_ for _ in ()).throw(AssertionError("inference called")))
     df = pd.read_csv("data/telco_customer_churn.csv").head(1)
     df = df.drop(columns=["tenure"])
 
@@ -74,7 +77,7 @@ def test_csv_rejects_missing_required_column():
     )
 
     assert response.status_code == 400
-    assert "Missing required columns" in str(response.json()["detail"])
+    assert response.json()["detail"] == {"message": "Missing required columns", "columns": ["tenure"]}
 
 
 def test_csv_rejects_invalid_category():
@@ -87,7 +90,39 @@ def test_csv_rejects_invalid_category():
     )
 
     assert response.status_code == 400
-    assert "Invalid values in column gender" in str(response.json()["detail"])
+    assert response.json()["detail"] == {
+        "message": "Invalid values in column gender",
+        "values": ["Unknown"],
+        "row": 2,
+    }
+
+
+def test_csv_accepts_reordered_required_columns_and_ignores_extras(monkeypatch):
+    import app.main as main
+
+    df = pd.read_csv("data/telco_customer_churn.csv").head(2)
+    df["irrelevant"] = ["ignored-a", "ignored-b"]
+    df = df[list(reversed(df.columns))]
+    captured = {}
+
+    def fake_predict(features):
+        captured["columns"] = features.columns.tolist()
+        captured["rows"] = len(features)
+        return [
+            {"prediction": "No Churn", "churn_probability": 0.1,
+             "risk_level": "Low", "retention_recommendations": []}
+            for _ in range(len(features))
+        ]
+
+    monkeypatch.setattr(main, "predict_dataframe", fake_predict)
+    response = client.post(
+        "/predict/csv",
+        files={"file": ("customers.csv", df.to_csv(index=False), "text/csv")},
+    )
+
+    assert response.status_code == 200
+    assert captured == {"columns": MODEL_COLUMNS, "rows": 2}
+    assert "irrelevant" not in response.json()["results"][0]
 
 
 def test_csv_rejects_non_csv_filename():

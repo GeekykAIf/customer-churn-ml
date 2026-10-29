@@ -1,7 +1,8 @@
 
 
 from pathlib import Path
-from io import BytesIO
+from io import BytesIO, StringIO
+import csv
 
 import joblib
 import numpy as np
@@ -10,7 +11,7 @@ import shap
 
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
@@ -278,8 +279,10 @@ def predict_dataframe(customer_df: pd.DataFrame) -> list[dict]:
 
 def validate_csv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     """Validate CSV schema and values before prediction."""
+    if len(df.columns) == 0:
+        raise HTTPException(status_code=400, detail="The uploaded CSV is missing a header row.")
     if df.empty:
-        raise HTTPException(status_code=400, detail="The CSV file is empty.")
+        raise HTTPException(status_code=400, detail="The uploaded CSV contains no customer records.")
 
     if len(df) > MAX_CSV_ROWS:
         raise HTTPException(
@@ -287,8 +290,15 @@ def validate_csv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
             detail=f"Maximum allowed rows per upload: {MAX_CSV_ROWS}.",
         )
 
-    # Preserve optional customer identifiers and actual labels, but never
-    # send them to the model as input features.
+    # Pandas normally renames duplicate headers (for example, x.1). The upload
+    # route checks raw headers first; this protects direct helper callers too.
+    duplicates = df.columns[df.columns.duplicated()].astype(str).unique().tolist()
+    if duplicates:
+        raise HTTPException(status_code=400, detail={
+            "message": "Duplicate column names are not allowed",
+            "columns": duplicates,
+        })
+
     missing = [column for column in MODEL_COLUMNS if column not in df.columns]
     if missing:
         raise HTTPException(
@@ -296,40 +306,53 @@ def validate_csv_dataframe(df: pd.DataFrame) -> pd.DataFrame:
             detail={"message": "Missing required columns", "columns": missing},
         )
 
-    unexpected = [
-        column for column in df.columns
-        if column not in MODEL_COLUMNS + ["customerID", "Churn"]
-    ]
-    if unexpected:
-        raise HTTPException(
-            status_code=400,
-            detail={"message": "Unexpected columns", "columns": unexpected},
-        )
-
     features = df[MODEL_COLUMNS].copy()
 
     for column in NUMERIC_COLUMNS:
-        features[column] = pd.to_numeric(features[column], errors="coerce")
-        if features[column].isna().any():
+        original = features[column]
+        normalized = original.astype("string").str.strip()
+        missing_mask = original.isna() | normalized.eq("").fillna(False)
+        if missing_mask.any():
             raise HTTPException(
                 status_code=400,
-                detail=f"Column {column} contains missing or non-numeric values.",
+                detail=f"Missing value in {column} at CSV row {int(np.flatnonzero(missing_mask)[0]) + 2}",
             )
-        if not features[column].map(lambda value: pd.notna(value) and abs(value) != float("inf")).all():
+        numeric = pd.to_numeric(normalized, errors="coerce")
+        invalid_mask = numeric.isna() | ~np.isfinite(numeric)
+        if invalid_mask.any():
             raise HTTPException(
                 status_code=400,
-                detail=f"Column {column} contains invalid numeric values.",
+                detail=f"Invalid numeric value in {column} at CSV row {int(np.flatnonzero(invalid_mask)[0]) + 2}",
             )
+        if column == "tenure":
+            invalid_mask = (numeric < 0) | (numeric > 72) | (numeric % 1 != 0)
+        elif column == "MonthlyCharges":
+            invalid_mask = (numeric < 0) | (numeric > 1000)
+        else:
+            invalid_mask = (numeric < 0) | (numeric > 100000)
+        if invalid_mask.any():
+            raise HTTPException(status_code=400, detail=f"Out-of-range value in {column} at CSV row {int(np.flatnonzero(invalid_mask)[0]) + 2}")
+        features[column] = numeric
 
     for column, allowed in VALID_CATEGORIES.items():
-        invalid_mask = ~features[column].isin(allowed)
+        normalized = features[column].astype("string").str.strip()
+        missing_mask = features[column].isna() | normalized.eq("").fillna(False)
+        if missing_mask.any():
+            raise HTTPException(status_code=400, detail=f"Missing value in {column} at CSV row {int(np.flatnonzero(missing_mask)[0]) + 2}")
+        if column == "SeniorCitizen":
+            numeric = pd.to_numeric(normalized, errors="coerce")
+            invalid_mask = numeric.isna() | ~numeric.isin([0, 1])
+            features[column] = numeric
+        else:
+            invalid_mask = ~normalized.isin(allowed)
+            features[column] = normalized
         if invalid_mask.any():
-            invalid_values = features.loc[invalid_mask, column].drop_duplicates().tolist()
             raise HTTPException(
                 status_code=400,
                 detail={
                     "message": f"Invalid values in column {column}",
-                    "values": [str(value) for value in invalid_values[:10]],
+                    "values": [str(value) for value in features.loc[invalid_mask, column].drop_duplicates().head(10)],
+                    "row": int(np.flatnonzero(invalid_mask)[0]) + 2,
                 },
             )
 
@@ -509,7 +532,17 @@ async def predict_csv(file: UploadFile = File(...)):
         )
 
     try:
-        uploaded_df = pd.read_csv(BytesIO(content))
+        header = next(csv.reader(StringIO(content.decode("utf-8-sig"))), None)
+        if not header or all(not name.strip() for name in header):
+            raise HTTPException(status_code=400, detail="The uploaded CSV is missing a header row.")
+        duplicates = sorted({name for name in header if header.count(name) > 1})
+        if duplicates:
+            raise HTTPException(status_code=400, detail={"message": "Duplicate column names are not allowed", "columns": duplicates})
+        uploaded_df = pd.read_csv(BytesIO(content), encoding="utf-8-sig", skipinitialspace=True)
+        if len(uploaded_df.columns) != len(header):
+            raise HTTPException(status_code=400, detail="Could not read the uploaded CSV header.")
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=400,
@@ -541,6 +574,41 @@ async def predict_csv(file: UploadFile = File(...)):
             "low_risk": int(sum(p["risk_level"] == "Low" for p in predictions)),
         },
     }
+
+
+@app.post("/validate/csv")
+async def validate_csv(file: UploadFile = File(...)):
+    """Validate an upload without running model inference."""
+    if not file.filename or not file.filename.lower().endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Please upload a .csv file.")
+    content = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Maximum upload size is 5 MB.")
+    try:
+        header = next(csv.reader(StringIO(content.decode("utf-8-sig"))), None)
+        if not header or all(not name.strip() for name in header):
+            raise HTTPException(status_code=400, detail="The uploaded CSV is missing a header row.")
+        duplicates = sorted({name for name in header if header.count(name) > 1})
+        if duplicates:
+            raise HTTPException(status_code=400, detail={"message": "Duplicate column names are not allowed", "columns": duplicates})
+        df = pd.read_csv(BytesIO(content), encoding="utf-8-sig", skipinitialspace=True)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Could not read the uploaded CSV file.") from exc
+    finally:
+        await file.close()
+    validated = validate_csv_dataframe(df)
+    return {"valid": True, "rows_processed": len(validated)}
+
+
+@app.get("/predict/csv/template")
+def csv_template():
+    """Download a header-only CSV with the 19 required model input columns."""
+    output = StringIO()
+    writer = csv.writer(output)
+    writer.writerow(MODEL_COLUMNS)
+    return Response(content=output.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=churnguard_template.csv"})
 
 
 @app.get("/metrics")

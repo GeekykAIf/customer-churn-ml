@@ -904,6 +904,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const csvForm = document.getElementById("csv-prediction-form");
     const csvFileInput = document.getElementById("csv-file");
     const csvSubmitButton = document.getElementById("csv-submit-button");
+    const csvSubmitLabel = document.getElementById("csv-submit-label");
     const csvDownloadButton = document.getElementById("csv-download-button");
     const csvStatus = document.getElementById("csv-status");
     const csvResults = document.getElementById("csv-results");
@@ -1061,6 +1062,23 @@ document.addEventListener("DOMContentLoaded", () => {
 
 
     let latestCsvResults = [];
+    let validatedCsvFingerprint = null;
+
+    async function csvFileFingerprint(file) {
+        const bytes = await file.arrayBuffer();
+        const digest = await crypto.subtle.digest("SHA-256", bytes);
+        return Array.from(new Uint8Array(digest), (byte) =>
+            byte.toString(16).padStart(2, "0")
+        ).join("");
+    }
+
+    csvFileInput?.addEventListener("change", () => {
+        validatedCsvFingerprint = null;
+        csvSubmitLabel.textContent = "Validate CSV";
+        csvStatus.textContent = "";
+        csvResults.hidden = true;
+        csvDownloadButton.hidden = true;
+    });
 
     if (csvForm) {
         csvForm.addEventListener("submit", async (event) => {
@@ -1083,30 +1101,61 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
 
-            const formData = new FormData();
-            formData.append("file", file);
-
             csvSubmitButton.disabled = true;
-            csvStatus.textContent = "Analyzing customers…";
-            csvResults.hidden = true;
-            csvDownloadButton.hidden = true;
-            csvSummary.replaceChildren();
-            csvResultsBody.replaceChildren();
+            let fileFingerprint;
+            try {
+                fileFingerprint = await csvFileFingerprint(file);
+            } catch (error) {
+                csvSubmitButton.disabled = false;
+                csvStatus.textContent = "Unable to read this CSV file. Please select it again.";
+                return;
+            }
+            const isValidatedFile = validatedCsvFingerprint === fileFingerprint;
+            csvStatus.textContent = isValidatedFile
+                ? "Analyzing customers…"
+                : "Validating CSV…";
 
             try {
-                const response = await fetch("/predict/csv", {
+                const formData = new FormData();
+                formData.append("file", file);
+                const response = await fetch(
+                    isValidatedFile ? "/predict/csv" : "/validate/csv",
+                    {
                     method: "POST",
                     body: formData
-                });
+                    }
+                );
 
                 const data = await response.json();
 
                 if (!response.ok) {
                     const detail = data.detail;
-                    const message = typeof detail === "string"
-                        ? detail
-                        : detail?.message || "CSV prediction failed.";
+                    let message;
+                    if (typeof detail === "string") {
+                        message = detail;
+                    } else if (detail?.message) {
+                        const context = [];
+                        if (detail.columns?.length) {
+                            context.push(detail.columns.join(", "));
+                        }
+                        if (detail.row) {
+                            context.push(`CSV row ${detail.row}`);
+                        }
+                        if (detail.values?.length) {
+                            context.push(`values: ${detail.values.join(", ")}`);
+                        }
+                        message = `${detail.message}${context.length ? ` (${context.join("; ")})` : ""}`;
+                    } else {
+                        message = "CSV validation or prediction failed.";
+                    }
                     throw new Error(message);
+                }
+
+                if (!isValidatedFile) {
+                    validatedCsvFingerprint = fileFingerprint;
+                    csvSubmitLabel.textContent = "Run bulk analysis";
+                    csvStatus.textContent = `${data.rows_processed} customers are ready for analysis. Select “Run bulk analysis” to continue.`;
+                    return;
                 }
 
                 latestCsvResults = data.results || [];

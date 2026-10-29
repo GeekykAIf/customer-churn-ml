@@ -1924,6 +1924,37 @@ html[data-theme="dark"] .result-icon {
     opacity: 0.8;
 }
 
+.csv-columns-details {
+    margin: 0 0 1rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid var(--border-color, #e1e6f0);
+    border-radius: 12px;
+    background: var(--surface-soft, rgba(99, 102, 241, 0.035));
+}
+
+.csv-columns-details summary {
+    cursor: pointer;
+    font-weight: 650;
+}
+
+.csv-columns-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 0.35rem 1.5rem;
+    margin: 0.85rem 0 0;
+    padding-left: 1.5rem;
+}
+
+.csv-template-note {
+    margin-bottom: 0.5rem;
+}
+
+.csv-template-button {
+    display: inline-flex;
+    margin-bottom: 1rem;
+    text-decoration: none;
+}
+
 .csv-file-label {
     display: block;
     margin-bottom: 9px;
