@@ -48,3 +48,4 @@ htmlcov/
 
 # Local secret files
 secret_key.txt
+brevo_API_key.txt
