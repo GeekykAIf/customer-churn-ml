@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import os
 import secrets
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from itsdangerous import BadSignature, URLSafeSerializer, URLSafeTimedSerializer
@@ -20,7 +21,24 @@ PASSWORD_HASHER = PasswordHash.recommended()
 DUMMY_PASSWORD_HASH = PASSWORD_HASHER.hash("ChurnGuard invalid account timing sentinel")
 SESSION_COOKIE = "churnguard_session"
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", "43200"))
-RESET_TTL_SECONDS = int(os.getenv("RESET_TTL_SECONDS", "1800"))
+
+
+def reset_ttl_seconds() -> int:
+    """Read the reset lifetime at request time so deployment env can override it."""
+    minutes = os.getenv("PASSWORD_RESET_TOKEN_EXPIRY_MINUTES")
+    if minutes is not None and minutes.strip():
+        try:
+            seconds = int(minutes) * 60
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail="Password reset is not configured.") from exc
+    else:
+        try:
+            seconds = int(os.getenv("RESET_TTL_SECONDS", "1800"))
+        except ValueError as exc:
+            raise HTTPException(status_code=503, detail="Password reset is not configured.") from exc
+    if seconds < 60 or seconds > 86400:
+        raise HTTPException(status_code=503, detail="Password reset expiry must be between 1 minute and 24 hours.")
+    return seconds
 CSRF_HEADER = "X-CSRF-Token"
 
 
@@ -122,7 +140,13 @@ def require_same_origin(request: Request) -> None:
     if not origin:
         return
     expected = str(request.base_url).rstrip("/")
-    if not hmac.compare_digest(origin.rstrip("/"), expected):
+    frontend = (os.getenv("FRONTEND_URL") or os.getenv("PUBLIC_BASE_URL", "")).strip().rstrip("/")
+    allowed = {expected}
+    if frontend:
+        parts = urlsplit(frontend)
+        if parts.scheme in {"http", "https"} and parts.netloc and not parts.username and not parts.password:
+            allowed.add(f"{parts.scheme}://{parts.netloc}")
+    if not any(hmac.compare_digest(origin.rstrip("/"), candidate) for candidate in allowed):
         raise HTTPException(status_code=403, detail="Request origin is not allowed.")
 
 

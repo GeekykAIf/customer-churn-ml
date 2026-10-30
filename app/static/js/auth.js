@@ -21,16 +21,55 @@ const passwordField = document.getElementById("password-field");
 const newPasswordField = document.getElementById("new-password-field");
 const password = document.getElementById("password");
 const newPassword = document.getElementById("new-password");
+const confirmPassword = document.getElementById("confirm-password");
+const confirmPasswordField = document.getElementById("confirm-password-field");
 const primaryLink = document.getElementById("auth-link-primary");
 const secondaryLink = document.getElementById("auth-link-secondary");
 const backLink = document.getElementById("auth-link-back");
 const resetToken = new URLSearchParams(location.hash.slice(1)).get("token") || "";
 if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+const apiBaseUrl = document.querySelector('meta[name="api-base-url"]')?.content;
+function resolveApiBaseUrl(configuredBase) {
+    const originValue = window.location.origin;
+    const currentOrigin = originValue && originValue !== "null"
+        ? new URL(originValue).origin
+        : new URL(window.location.href).origin;
+    const candidate = typeof configuredBase === "string" ? configuredBase.trim().replace(/\/+$/, "") : "";
+    if (!candidate || /^(null|undefined|none)$/i.test(candidate) || candidate === "__BACKEND_URL__") {
+        return currentOrigin;
+    }
+    try {
+        const parsed = new URL(candidate);
+        if (["http:", "https:"].includes(parsed.protocol)
+            && parsed.hostname && !parsed.username && !parsed.password
+            && parsed.pathname === "/" && !parsed.search && !parsed.hash) {
+            return parsed.origin;
+        }
+    } catch (error) {}
+    return currentOrigin;
+}
+const resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
+function apiUrl(path) {
+    const relativePath = String(path).replace(/^\/+/, "");
+    return new URL(relativePath, `${resolvedApiBaseUrl}/`).toString();
+}
+
+document.querySelectorAll("[data-toggle-password]").forEach((button) => {
+    button.addEventListener("click", () => {
+        const input = document.getElementById(button.dataset.togglePassword);
+        if (!input) return;
+        const visible = input.type === "password";
+        input.type = visible ? "text" : "password";
+        button.textContent = visible ? "Hide" : "Show";
+        button.setAttribute("aria-pressed", String(visible));
+        button.setAttribute("aria-label", `${visible ? "Hide" : "Show"} ${input.id === "new-password" ? "new password" : input.id === "confirm-password" ? "password confirmation" : "password"}`);
+    });
+});
 
 const modes = {
     "/login": { title: "Sign in", description: "Sign in to continue to ChurnGuard.", button: "Sign in" },
     "/register": { title: "Create your account", description: "Create a private account for your ChurnGuard analyses.", button: "Create account" },
-    "/forgot-password": { title: "Reset your password", description: "Enter your account email. If it matches an account, reset instructions will be sent.", button: "Send reset instructions" },
+    "/forgot-password": { title: "Reset your password", description: "Enter your account email. If it matches an account, follow the reset instructions if they arrive.", button: "Send reset instructions" },
     "/reset-password": { title: "Choose a new password", description: "Reset links are single use and expire after a short period.", button: "Update password" }
 };
 const config = modes[mode] || modes["/login"];
@@ -58,9 +97,15 @@ if (mode === "/register") {
     password.required = false;
     newPasswordField.hidden = false;
     newPassword.required = true;
+    confirmPasswordField.hidden = false;
+    confirmPassword.required = true;
     primaryLink.hidden = true;
     secondaryLink.hidden = true;
     backLink.hidden = false;
+    if (!resetToken) {
+        message.textContent = "This reset link is missing its token. Request a new password reset link.";
+        submit.disabled = true;
+    }
 } else {
     primaryLink.href = "/register";
     secondaryLink.href = "/forgot-password";
@@ -77,6 +122,11 @@ form.addEventListener("submit", async (event) => {
     message.textContent = "";
     message.classList.remove("success");
     if (!form.reportValidity()) return;
+    if (mode === "/reset-password" && newPassword.value !== confirmPassword.value) {
+        message.textContent = "Passwords do not match.";
+        confirmPassword.focus();
+        return;
+    }
     submit.disabled = true;
     submit.setAttribute("aria-busy", "true");
     const email = document.getElementById("email").value.trim();
@@ -90,12 +140,13 @@ form.addEventListener("submit", async (event) => {
         body = { email };
     } else {
         url = "/auth/password-reset/confirm";
-        body = { token: resetToken, new_password: newPassword.value };
+        body = { token: resetToken, new_password: newPassword.value, confirm_password: confirmPassword.value };
     }
     try {
-        const response = await fetch(url, {
+        const response = await fetch(apiUrl(url), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
+            credentials: "include",
             body: JSON.stringify(body)
         });
         const data = response.status === 204 ? {} : await response.json();
@@ -112,12 +163,6 @@ form.addEventListener("submit", async (event) => {
             window.setTimeout(() => window.location.assign("/login"), 900);
         } else if (mode === "/forgot-password") {
             message.textContent = data.message;
-            if (data.development_reset_token) {
-                const link = document.createElement("a");
-                link.href = `/reset-password#token=${encodeURIComponent(data.development_reset_token)}`;
-                link.textContent = "Open the local development reset link";
-                message.append(document.createElement("br"), link);
-            }
         } else {
             message.textContent = "Password updated. You can now sign in.";
             window.setTimeout(() => window.location.assign("/login"), 1000);

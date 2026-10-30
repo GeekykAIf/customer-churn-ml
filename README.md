@@ -169,17 +169,18 @@ The dashboard displays five evaluation metrics:
 
 ### CSV Testing
 
-Three reusable CSV test datasets are stored in `test_data/`:
+Reusable CSV fixtures are stored in `test_data/`:
 
 | File | Number of customers |
 |---|---:|
 | `churn_test.csv` | 3 |
 | `churn_test_2.csv` | 10 |
 | `churn_test_100.csv` | 100 |
+| `churnguard_sample_with_actual_churn.csv` | 12 |
 
 The CSV upload workflow has been tested successfully with the three-customer dataset.
 
-These test files contain sampled customer features from the original dataset, excluding customer IDs and actual churn labels. They are intended for testing the prediction workflow, not for independent model evaluation.
+The first three fixtures contain customer features without identifiers or actual churn labels. `churnguard_sample_with_actual_churn.csv` also includes the `Churn` target column to exercise CSV result display when actual labels are supplied. It has no customer ID or direct contact fields and contains no missing or duplicate rows. These small fixtures are for workflow testing, not independent model evaluation.
 
 ## Technology Stack
 
@@ -251,7 +252,7 @@ Visit:
 If the project's test dependencies are installed, run:
 
 ```bash
-python -m pytest -q
+venv/bin/python -m pytest -q
 ```
 
 ## Project Structure
@@ -269,10 +270,13 @@ customer-churn-ml/
 │   └── xgboost_churn_pipeline.joblib
 ├── notebooks/
 ├── reports/
+├── docs/
+├── scripts/
 ├── test_data/
 │   ├── churn_test.csv
 │   ├── churn_test_2.csv
-│   └── churn_test_100.csv
+│   ├── churn_test_100.csv
+│   └── churnguard_sample_with_actual_churn.csv
 ├── tests/
 ├── venv/
 └── README.md
@@ -307,9 +311,11 @@ The structure above summarizes the principal project components; some directorie
 - SHAP contributions explain model output and do not establish causation.
 - The test CSV files are derived from the original dataset and should not be treated as independent evaluation data.
 
-## Authentication, PostgreSQL, and prediction history
+## Authentication, password reset, and prediction history
 
-ChurnGuard uses PostgreSQL-backed user accounts and revocable server-side sessions. Passwords are hashed with Argon2id through `pwdlib`. Email verification is not implemented; registration creates an active account that can sign in immediately. The browser receives a signed, opaque session cookie marked `HttpOnly`, `SameSite=Lax`, and `Secure` when `APP_ENV=production`. The database stores only a SHA-256 hash of the session cookie. CSRF tokens are signed, bound to the session, returned to frontend code only when requested, and required in `X-CSRF-Token` on protected state-changing requests. Authentication secrets and database/email settings are read from environment variables; none are stored in browser storage.
+ChurnGuard uses PostgreSQL-backed accounts and revocable server-side sessions. Passwords are hashed with Argon2id through `pwdlib`. Registration creates an active account that can sign in immediately. The database stores a hash of each opaque session token. CSRF tokens are bound to the session and required in `X-CSRF-Token` on protected state-changing requests. Authentication secrets and database/email settings are read from environment variables.
+
+Password-reset links are sent to the registered account email. Reset tokens are cryptographically random, stored only as hashes, expire after 30 minutes by default, and can be used once. A successful reset hashes the new password with Argon2id and revokes existing sessions. The application never returns reset tokens in API responses or renders them in its pages; `AUTH_EXPOSE_RESET_TOKEN` must remain `false`. Reset requests use the same generic response for registered and unregistered addresses and are limited to 3 requests per email and 10 per IP per hour.
 
 ### Public and protected routes
 
@@ -336,9 +342,21 @@ Copy `.env.example` to `.env` and replace placeholders locally. `.env` is ignore
 - `AUTH_SECRET_KEY`: at least 32 random bytes; generate locally with `openssl rand -hex 32`.
 - `APP_ENV`: `development` locally; set to `production` behind HTTPS. Production authentication rejects non-PostgreSQL database URLs and sets secure cookies.
 
-`SESSION_TTL_SECONDS` defaults to 12 hours and `RESET_TTL_SECONDS` to 30 minutes. `PUBLIC_BASE_URL` must be an HTTPS origin in production and is used to construct reset links. `AUTH_EXPOSE_RESET_TOKEN` defaults to false. For local reset testing only, explicitly set `APP_ENV=development` and `AUTH_EXPOSE_RESET_TOKEN=true`; the local reset page then displays a link returned only in development mode. Production never returns reset tokens.
+`SESSION_TTL_SECONDS` defaults to 12 hours. `PASSWORD_RESET_TOKEN_EXPIRY_MINUTES` defaults to 30 minutes. Set `FRONTEND_URL` to the frontend origin used in reset emails; production must use HTTPS. `PUBLIC_BASE_URL` is accepted as a compatibility fallback. Reset tokens are never exposed in development or production, regardless of `AUTH_EXPOSE_RESET_TOKEN`.
 
-SMTP delivery requires `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM_EMAIL`, and provider credentials in `SMTP_USERNAME` and `SMTP_PASSWORD` where needed. `SMTP_STARTTLS` and `SMTP_USE_TLS` control transport security. Until a real SMTP provider is configured and delivery is verified, password-reset email delivery is not available; the API still returns the same generic response for known and unknown addresses. Automated tests mock the mail sender and do not send email.
+SMTP settings can use `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM_EMAIL`, `SMTP_USERNAME`, and `SMTP_PASSWORD`. The optional `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_FROM`, `EMAIL_USERNAME`, and `EMAIL_PASSWORD` variables take precedence over their SMTP equivalents. `SMTP_STARTTLS` and `SMTP_USE_TLS` control transport security. If delivery is unavailable, the endpoint keeps its generic response and does not provide a token fallback. Automated tests mock email delivery.
+
+### Local password-reset email testing with Mailpit
+
+The local Mailpit executable and archive are developer tools and are not part of the project source. Start Mailpit from the repository root, binding both services to loopback:
+
+```bash
+./mailpit --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025
+```
+
+For local development, configure `.env` with `APP_ENV=development`, `FRONTEND_URL=http://127.0.0.1:8000`, `EMAIL_HOST=127.0.0.1`, `EMAIL_PORT=1025`, and `EMAIL_FROM=security@churnguard.local`. Set `SMTP_STARTTLS=false`, `SMTP_USE_TLS=false`, and keep `AUTH_EXPOSE_RESET_TOKEN=false`. Open the Mailpit inbox at `http://127.0.0.1:8025`, request a reset, and follow the link in the captured message. Do not copy reset tokens into logs, shell history, or the application interface.
+
+The local rate-limit helper is documented in [Local password-reset rate-limit testing](docs/local-password-reset-rate-limits.md). It clears development buckets without changing the production limits.
 
 ### Local setup
 
@@ -356,4 +374,4 @@ uvicorn app.main:app --reload
 
 Open `http://127.0.0.1:8000/`, choose **Create an account**, and sign in. History is associated with the authenticated user, paginated, and deletable by that user. Each run stores only prediction outputs and limited recommendations. History remains until that user deletes it or the database retention policy is applied; there is no automatic history-expiration job yet. If prediction succeeds but the history transaction fails, ChurnGuard returns HTTP 503 and does not report a successful response.
 
-Run automated tests with `venv/bin/python -m pytest -q`. The test suite uses a separate in-memory SQLite database and mocked email; it never uses production data. For a Render deployment later, provision PostgreSQL separately, configure the required secrets and HTTPS URL in the service environment, configure a verified SMTP provider, and apply migrations as a deliberate release/pre-deploy step. No Render settings or production resources were changed for this implementation.
+Run automated tests with `venv/bin/python -m pytest -q`. The test suite uses an isolated in-memory SQLite database and mocked email delivery. For deployment, configure PostgreSQL, secrets, an HTTPS `FRONTEND_URL`, and a verified SMTP provider in the service environment, then apply Alembic migrations as a deliberate release step.

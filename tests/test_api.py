@@ -66,6 +66,52 @@ def test_csv_prediction_returns_customer_ids_and_summary(client):
     ]) == 3
 
 
+def test_csv_runs_remain_separate_and_historical_detail_is_available(client, monkeypatch):
+    import app.main as main
+
+    def fake_predict(features):
+        prediction = "Churn" if int(features.iloc[0]["tenure"]) == 1 else "No Churn"
+        risk = "High" if prediction == "Churn" else "Low"
+        return [{
+            "prediction": prediction,
+            "churn_probability": 0.9 if prediction == "Churn" else 0.1,
+            "risk_level": risk,
+            "retention_recommendations": [],
+        }]
+
+    monkeypatch.setattr(main, "predict_dataframe", fake_predict)
+    source = pd.read_csv("data/telco_customer_churn.csv").head(1)
+    csv_a = source.copy()
+    csv_a.loc[csv_a.index[0], "tenure"] = 1
+    csv_b = source.copy()
+    csv_b.loc[csv_b.index[0], "tenure"] = 60
+
+    result_a = client.post("/predict/csv", files={"file": ("a.csv", csv_a.to_csv(index=False), "text/csv")})
+    result_b = client.post("/predict/csv", files={"file": ("b.csv", csv_b.to_csv(index=False), "text/csv")})
+    assert result_a.status_code == result_b.status_code == 200
+    assert result_a.json()["results"][0]["prediction"] == "Churn"
+    assert result_b.json()["results"][0]["prediction"] == "No Churn"
+
+    history = client.get("/auth/history").json()["items"]
+    bulk_runs = [run for run in history if run["prediction_type"] == "bulk"]
+    assert len(bulk_runs) == 2
+    details = [client.get(f"/auth/history/{run['id']}") for run in bulk_runs]
+    assert all(detail.status_code == 200 for detail in details)
+    assert {detail.json()["results"][0]["prediction"] for detail in details} == {"Churn", "No Churn"}
+    assert client.get("/auth/history/not-a-run-id").status_code == 404
+
+
+def test_failed_csv_analysis_does_not_add_history(client, monkeypatch):
+    import app.main as main
+
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(main, "predict_dataframe", lambda _: (_ for _ in ()).throw(HTTPException(status_code=500, detail="analysis failed")))
+    response = client.post("/predict/csv", files={"file": ("a.csv", sample_csv(1), "text/csv")})
+    assert response.status_code == 500
+    assert client.get("/auth/history").json()["items"] == []
+
+
 def test_csv_rejects_missing_required_column(client, monkeypatch):
     import app.main as main
 

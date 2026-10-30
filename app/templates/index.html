@@ -114,6 +114,7 @@
     <link rel="stylesheet" href="/static/css/style.css">
 
 	<script src="https://cdn.plot.ly/plotly-3.1.0.min.js"></script>
+	<script src="/static/js/csv-analysis-view.js" defer></script>
 	<script src="/static/js/app.js" defer></script>
 
 </head>
@@ -147,6 +148,11 @@
             </a>
         </nav>
 
+        <nav class="sidebar-utility-navigation" aria-label="Account navigation">
+            <a href="/history">Analysis History</a>
+            <a href="/profile">Account profile</a>
+        </nav>
+
         <div class="sidebar-spacer"></div>
 
         <div class="sidebar-model">
@@ -167,6 +173,8 @@
 
     </aside>
 
+    <button class="sidebar-backdrop" id="sidebar-backdrop" type="button" aria-label="Close navigation" hidden></button>
+
     <!-- MAIN DASHBOARD -->
     <main class="main-content" id="overview">
 
@@ -180,6 +188,7 @@
                     id="mobile-menu"
                     type="button"
                     aria-label="Toggle navigation"
+                    aria-controls="sidebar"
                     aria-expanded="false"
                 >☰</button>
 
@@ -1037,7 +1046,13 @@
                 <p id="csv-status" role="status" aria-live="polite"></p>
 
                 <div id="csv-results" hidden>
-                    <h3>Bulk prediction summary</h3>
+                    <div class="section-heading">
+                        <h3 id="csv-results-title">Current Analysis</h3>
+                        <div class="form-actions">
+                            <a class="text-button" href="/history">Analysis History</a>
+                            <button type="button" class="text-button" id="csv-return-current" hidden>Return to Current Analysis</button>
+                        </div>
+                    </div>
                     <div id="csv-summary" class="metric-grid"></div>
 
 

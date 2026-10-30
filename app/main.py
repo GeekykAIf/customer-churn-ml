@@ -3,6 +3,10 @@
 from pathlib import Path
 from io import BytesIO, StringIO
 import csv
+from html import escape
+import logging
+import os
+from urllib.parse import urlsplit
 
 import joblib
 import numpy as np
@@ -12,6 +16,7 @@ import shap
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -31,6 +36,23 @@ app = FastAPI(
     description="Customer churn prediction using a trained XGBoost pipeline.",
     version="1.1.0",
 )
+logger = logging.getLogger(__name__)
+
+_frontend_url = (os.getenv("FRONTEND_URL") or os.getenv("PUBLIC_BASE_URL", "")).strip().rstrip("/")
+_frontend_parts = urlsplit(_frontend_url) if _frontend_url else None
+_allowed_frontend_origin = (
+    f"{_frontend_parts.scheme}://{_frontend_parts.netloc}"
+    if _frontend_parts and _frontend_parts.scheme in {"http", "https"} and _frontend_parts.netloc
+    and not _frontend_parts.username and not _frontend_parts.password else ""
+)
+if _allowed_frontend_origin:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[_allowed_frontend_origin],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "X-CSRF-Token"],
+    )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = PROJECT_ROOT / "models" / "xgboost_churn_pipeline.joblib"
@@ -414,7 +436,29 @@ def home():
 @app.get("/forgot-password", response_class=HTMLResponse)
 @app.get("/reset-password", response_class=HTMLResponse)
 def auth_page():
-    return read_page(AUTH_PAGE_PATH, "Authentication")
+    page = read_page(AUTH_PAGE_PATH, "Authentication")
+    backend_url = os.getenv("BACKEND_URL", "").strip().rstrip("/")
+    if backend_url:
+        try:
+            parts = urlsplit(backend_url)
+            # Accessing port also validates malformed port numbers.
+            parts.port
+            valid_backend_origin = (
+                parts.scheme in {"http", "https"} and bool(parts.hostname)
+                and not parts.netloc.endswith(":")
+            )
+            valid_backend_origin = (
+                valid_backend_origin and not parts.username and not parts.password
+                and parts.path in {"", "/"} and not parts.query and not parts.fragment
+            )
+        except ValueError:
+            valid_backend_origin = False
+        if valid_backend_origin:
+            backend_url = f"{parts.scheme}://{parts.netloc}"
+        else:
+            logger.warning("Invalid BACKEND_URL; authentication pages will use the current origin")
+            backend_url = ""
+    return page.replace("__BACKEND_URL__", escape(backend_url, quote=True))
 
 
 def protected_page(path: Path, request: Request, db: Session) -> Response | str:
@@ -632,7 +676,6 @@ async def predict_csv(file: UploadFile = File(...), user: User = Depends(csrf_us
 
     features = validate_csv_dataframe(uploaded_df)
     predictions = predict_dataframe(features)
-    persist_prediction_history(db, user, "bulk", predictions)
 
     results_df = pd.DataFrame(predictions)
     if "customerID" in uploaded_df.columns:
@@ -643,7 +686,7 @@ async def predict_csv(file: UploadFile = File(...), user: User = Depends(csrf_us
     if "Churn" in uploaded_df.columns:
         results_df["actual_Churn"] = uploaded_df["Churn"].values
 
-    return {
+    response_data = {
         "rows_processed": len(results_df),
         "results": results_df.to_dict(orient="records"),
         "summary": {
@@ -654,6 +697,8 @@ async def predict_csv(file: UploadFile = File(...), user: User = Depends(csrf_us
             "low_risk": int(sum(p["risk_level"] == "Low" for p in predictions)),
         },
     }
+    persist_prediction_history(db, user, "bulk", predictions)
+    return response_data
 
 
 @app.post("/validate/csv")

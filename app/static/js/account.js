@@ -86,6 +86,9 @@ async function loadHistory() {
                 const line = el("p", "", `${item.prediction} · ${(item.churn_probability * 100).toFixed(2)}% · ${item.risk_level} risk`);
                 card.append(line);
             });
+            const open = el("a", "text-button", "Open analysis");
+            open.href = `/dashboard?analysis=${encodeURIComponent(run.id)}`;
+            card.append(open);
             card.append(remove);
             list.append(card);
         });

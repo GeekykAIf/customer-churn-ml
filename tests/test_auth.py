@@ -5,6 +5,7 @@ import pytest
 from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
+from urllib.parse import parse_qs, urlsplit
 
 from app.auth.database import engine_for_url, get_db, get_session_factory
 from app.auth.models import AuthSession, PasswordResetToken, PredictionRun, User
@@ -102,6 +103,9 @@ def test_production_cookie_and_database_settings(monkeypatch):
 
     monkeypatch.setenv("APP_ENV", "production")
     assert cookie_options()["secure"] is True
+    monkeypatch.setenv("FRONTEND_URL", "https://app.example")
+    monkeypatch.setenv("BACKEND_URL", "https://api.example")
+    assert cookie_options()["samesite"] == "none"
     monkeypatch.setenv("DATABASE_URL", "sqlite+pysqlite:///:memory:")
     with pytest.raises(HTTPException) as exc:
         get_session_factory()
@@ -205,7 +209,7 @@ def test_csrf_prediction_rejects_missing_or_invalid_tokens(client, csrf_header):
 def test_password_reset_response_is_generic_and_email_is_mocked(client, monkeypatch):
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("AUTH_EXPOSE_RESET_TOKEN", "true")
-    monkeypatch.setenv("PUBLIC_BASE_URL", "https://churnguard.example")
+    monkeypatch.setenv("FRONTEND_URL", "https://churnguard.example")
     test_factory = sessionmaker(bind=engine_for_url("sqlite+pysqlite:///:memory:"), expire_on_commit=False)
 
     def test_database():
@@ -227,46 +231,558 @@ def test_password_reset_response_is_generic_and_email_is_mocked(client, monkeypa
     unknown = client.post("/auth/password-reset/request", json={"email": "other@example.com"})
     assert known.status_code == unknown.status_code == 200
     assert known.json() == unknown.json()
-    assert "token" not in known.text.lower()
+    assert "development_reset_token" not in known.text
+    assert "token=" not in known.text
     assert len(sent) == 1
     assert sent[0][1].startswith("https://churnguard.example/reset-password#token=")
+    assert "?token=" not in sent[0][1]
+    with test_factory() as db:
+        token = sent[0][1].split("token=", 1)[1]
+        assert db.get(PasswordResetToken, hash_token(token)) is not None
+        assert db.get(PasswordResetToken, token) is None
+
+
+def test_password_reset_rejects_malformed_email(client):
+    response = client.post("/auth/password-reset/request", json={"email": "not-an-email"})
+    assert response.status_code == 422
+
+
+def test_auth_pages_include_reset_controls_and_api_configuration(client, monkeypatch):
+    monkeypatch.setenv("BACKEND_URL", "https://api.churnguard.example")
+    page = client.get("/reset-password")
+    assert page.status_code == 200
+    assert 'content="https://api.churnguard.example"' in page.text
+    assert 'id="confirm-password"' in page.text
+    assert 'data-toggle-password="new-password"' in page.text
+    assert 'name="referrer" content="no-referrer"' in page.text
+    assert "Continue to password reset" not in page.text
+    assert "Continue to password reset" not in client.get("/static/js/auth.js").text
+
+
+@pytest.mark.parametrize("backend_url", ["__BACKEND_URL__", "null", "not a url", "https://api.example/path"])
+def test_invalid_backend_base_falls_back_to_same_origin(client, monkeypatch, backend_url):
+    monkeypatch.setenv("BACKEND_URL", backend_url)
+    page = client.get("/forgot-password")
+    assert page.status_code == 200
+    assert '<meta name="api-base-url" content="">' in page.text
+    script = client.get("/static/js/auth.js")
+    assert "new URL(window.location.href)" in script.text
+    assert "new URL(relativePath, `${resolvedApiBaseUrl}/`)" in script.text
+
+
+def test_missing_backend_url_uses_same_origin_fallback(client, monkeypatch):
+    monkeypatch.delenv("BACKEND_URL", raising=False)
+    page = client.get("/forgot-password")
+    assert page.status_code == 200
+    assert '<meta name="api-base-url" content="">' in page.text
+
+
+def test_password_reset_generic_response_when_email_delivery_is_unavailable(client, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("FRONTEND_URL", "https://churnguard.example")
+    monkeypatch.setenv("AUTH_EXPOSE_RESET_TOKEN", "false")
+
+    async def unavailable(_email, _url):
+        return False
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", unavailable)
+    known = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    unknown = client.post("/auth/password-reset/request", json={"email": "missing@example.com"})
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json()
+    assert "sent" not in known.json()["message"].lower()
+    assert "development_reset_token" not in known.json()
+    with get_session_factory()() as db:
+        assert db.scalar(select(PasswordResetToken)) is None
+
+
+def test_registered_active_user_reaches_mailer_and_success_keeps_token_valid(client, monkeypatch):
+    monkeypatch.setenv("FRONTEND_URL", "https://churnguard.example")
+    sent = []
+
+    async def successful_delivery(email, reset_url):
+        sent.append((email, reset_url))
+        return True
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", successful_delivery)
+    response = client.post("/auth/password-reset/request", json={"email": "TEST@example.com"})
+    assert response.status_code == 200
+    assert "token=" not in response.text
+    assert len(sent) == 1
+    assert sent[0][0] == "test@example.com"
+    token = sent[0][1].split("token=", 1)[1]
+    with get_session_factory()() as db:
+        reset = db.get(PasswordResetToken, hash_token(token))
+        assert reset is not None
+        assert reset.used_at is None
+        expires_at = reset.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=utcnow().tzinfo)
+        assert expires_at > utcnow()
+
+
+@pytest.mark.parametrize("ip_allowed,email_allowed,expected_reason", [
+    (False, True, "ip_rate_limit"),
+    (True, False, "email_rate_limit"),
+])
+def test_reset_rate_limit_prevents_mailer_call(client, monkeypatch, caplog, ip_allowed, email_allowed, expected_reason):
+    from app.auth import routes
+
+    monkeypatch.setenv("APP_ENV", "development")
+    caplog.set_level("INFO", logger="app.auth.routes")
+    outcomes = iter([ip_allowed, email_allowed])
+    monkeypatch.setattr(routes, "check_rate_limit", lambda *_args: next(outcomes))
+    called = []
+
+    async def should_not_send(*_args):
+        called.append(True)
+        return True
+
+    monkeypatch.setattr(routes, "send_password_reset", should_not_send)
+    response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    assert response.status_code == 200
+    assert called == []
+    assert f"reason={expected_reason}" in caplog.text
+    assert "test@example.com" not in caplog.text
+
+
+def test_local_rate_limit_tool_clears_only_reset_email_and_loopback_buckets(monkeypatch):
+    from app.auth.dev_rate_limits import clear_local_password_reset_buckets
+    from app.auth.security import hash_rate_scope
+    from app.auth.models import RateLimitBucket
+
+    monkeypatch.setenv("APP_ENV", "development")
+    scopes = (
+        "reset:email:test@example.com",
+        "reset:ip:127.0.0.1",
+        "reset:ip:::1",
+        "login:email:test@example.com",
+        "reset:ip:10.0.0.8",
+    )
+    with get_session_factory().begin() as db:
+        for scope in scopes:
+            db.add(RateLimitBucket(
+                key_hash=hash_rate_scope(scope),
+                window_started_at=utcnow(),
+                hits=4,
+            ))
+
+    assert clear_local_password_reset_buckets(" TEST@example.com ") is None
+    with get_session_factory()() as db:
+        for scope in scopes[:3]:
+            assert db.get(RateLimitBucket, hash_rate_scope(scope)) is None
+        for scope in scopes[3:]:
+            assert db.get(RateLimitBucket, hash_rate_scope(scope)) is not None
+
+
+def test_local_rate_limit_tool_is_unavailable_in_production(monkeypatch):
+    from app.auth.dev_rate_limits import clear_local_password_reset_buckets
+    from app.auth.models import RateLimitBucket
+    from app.auth.security import hash_rate_scope
+
+    scope = "reset:email:test@example.com"
+    with get_session_factory().begin() as db:
+        db.add(RateLimitBucket(key_hash=hash_rate_scope(scope), window_started_at=utcnow(), hits=4))
+
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(RuntimeError, match="only in local development"):
+        clear_local_password_reset_buckets("test@example.com")
+    monkeypatch.setenv("APP_ENV", "development")
+    with get_session_factory()() as db:
+        assert db.get(RateLimitBucket, hash_rate_scope(scope)) is not None
+
+
+def test_local_rate_limit_cli_refuses_production_before_prompting(monkeypatch, capsys):
+    import scripts.reset_local_password_reset_limits as cli
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(cli, "getpass", lambda *_args: pytest.fail("must not prompt in production"))
+    assert cli.main() == 1
+    assert "local password-reset limits" in capsys.readouterr().err
+
+
+def test_local_rate_limit_tool_rejects_nonlocal_database(monkeypatch):
+    from app.auth.dev_rate_limits import clear_local_password_reset_buckets
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user:password@db.example.invalid:5432/app")
+    with pytest.raises(RuntimeError, match="requires a local database"):
+        clear_local_password_reset_buckets("test@example.com")
+
+
+def test_smtp_exception_does_not_expose_token_or_leave_reset_usable(client, monkeypatch):
+    async def smtp_failure(_email, _url):
+        raise RuntimeError("provider response may contain sensitive details")
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", smtp_failure)
+    response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    assert response.status_code == 200
+    assert "token" not in response.text.lower()
+    with get_session_factory()() as db:
+        assert db.scalar(select(PasswordResetToken)) is None
+
+
+def test_password_reset_ttl_environment_setting(monkeypatch):
+    from app.auth.security import reset_ttl_seconds
+
+    monkeypatch.setenv("PASSWORD_RESET_TOKEN_EXPIRY_MINUTES", "15")
+    assert reset_ttl_seconds() == 900
+
+
+def test_password_reset_defaults_to_thirty_minutes(monkeypatch):
+    from app.auth.security import reset_ttl_seconds
+
+    monkeypatch.delenv("PASSWORD_RESET_TOKEN_EXPIRY_MINUTES", raising=False)
+    monkeypatch.delenv("RESET_TTL_SECONDS", raising=False)
+    assert reset_ttl_seconds() == 1800
 
 
 def development_reset_token(client, monkeypatch):
-    monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("AUTH_EXPOSE_RESET_TOKEN", "true")
+    sent = []
+
+    async def capture_reset_email(email, url):
+        sent.append((email, url))
+        return True
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", capture_reset_email)
     response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
     assert response.status_code == 200
-    return response.json()["development_reset_token"]
+    token = sent[0][1].split("token=", 1)[1]
+    assert "development_reset_token" not in response.json()
+    assert token not in response.text
+    with get_session_factory()() as db:
+        assert db.get(PasswordResetToken, hash_token(token)) is not None
+        assert db.get(PasswordResetToken, token) is None
+    return token
 
 
 def test_password_reset_rejects_invalid_and_expired_tokens(client, monkeypatch):
-    monkeypatch.setenv("APP_ENV", "development")
-    monkeypatch.setenv("AUTH_EXPOSE_RESET_TOKEN", "true")
-    invalid = client.post("/auth/password-reset/confirm", json={"token": "bad", "new_password": "long-safe-password-123"})
+    invalid = client.post("/auth/password-reset/confirm", json={
+        "token": "bad", "new_password": "long-safe-password-123",
+        "confirm_password": "long-safe-password-123",
+    })
     assert invalid.status_code == 400
+    malformed = client.post("/auth/password-reset/confirm", json={
+        "token": "x" * 257, "new_password": "long-safe-password-123",
+        "confirm_password": "long-safe-password-123",
+    })
+    assert malformed.status_code == 400
 
     token = development_reset_token(client, monkeypatch)
     with get_session_factory()() as db:
         reset = db.get(PasswordResetToken, hash_token(token))
         reset.expires_at = utcnow() - timedelta(seconds=1)
         db.commit()
-    expired = client.post("/auth/password-reset/confirm", json={"token": token, "new_password": "long-safe-password-123"})
+    expired = client.post("/auth/password-reset/confirm", json={
+        "token": token, "new_password": "long-safe-password-123",
+        "confirm_password": "long-safe-password-123",
+    })
     assert expired.status_code == 400
+
+
+def test_confirmation_diagnostics_name_failure_stage_without_logging_token(client, monkeypatch, caplog):
+    monkeypatch.setenv("APP_ENV", "development")
+    caplog.set_level("INFO", logger="app.auth.routes")
+    token = "private-diagnostic-token"
+    response = client.post("/auth/password-reset/confirm", json={
+        "token": token,
+        "new_password": "long-safe-password-123",
+        "confirm_password": "long-safe-password-123",
+    })
+    assert response.status_code == 400
+    assert "reason=token_not_found" in caplog.text
+    assert token not in caplog.text
 
 
 def test_password_reset_is_single_use_and_invalidates_sessions(client, fresh_client, monkeypatch):
     token = development_reset_token(client, monkeypatch)
     old_session = client.cookies.get(SESSION_COOKIE)
-    updated = client.post("/auth/password-reset/confirm", json={"token": token, "new_password": "new-safe-password-456"})
+    mismatch = client.post("/auth/password-reset/confirm", json={
+        "token": token, "new_password": "new-safe-password-456",
+        "confirm_password": "different-safe-password-789",
+    })
+    assert mismatch.status_code == 422
+    updated = client.post("/auth/password-reset/confirm", json={
+        "token": token, "new_password": "new-safe-password-456",
+        "confirm_password": "new-safe-password-456",
+    })
     assert updated.status_code == 200
-    reused = client.post("/auth/password-reset/confirm", json={"token": token, "new_password": "other-safe-password-789"})
+    old_password = fresh_client.post("/auth/login", json={
+        "email": "test@example.com", "password": "correct-horse-battery-staple",
+    })
+    assert old_password.status_code == 401
+    reused = client.post("/auth/password-reset/confirm", json={
+        "token": token, "new_password": "other-safe-password-789",
+        "confirm_password": "other-safe-password-789",
+    })
     assert reused.status_code == 400
 
     fresh_client.cookies.set(SESSION_COOKIE, old_session)
     assert fresh_client.get("/auth/me").status_code == 401
     login = fresh_client.post("/auth/login", json={"email": "test@example.com", "password": "new-safe-password-456"})
     assert login.status_code == 200
+    with get_session_factory()() as db:
+        user = db.scalar(select(User).where(User.email == "test@example.com"))
+        assert user.password_hash != "new-safe-password-456"
+        assert user.password_hash.startswith("$argon2")
+
+
+def test_generated_email_token_completes_reset_and_cannot_be_reused(client, monkeypatch):
+    sent = []
+
+    async def capture_email(email, reset_url):
+        sent.append((email, reset_url))
+        return True
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", capture_email)
+    requested = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    assert requested.status_code == 200
+    assert "token=" not in requested.text
+    assert len(sent) == 1
+
+    reset_url = sent[0][1]
+    parsed_url = urlsplit(reset_url)
+    assert parsed_url.path == "/reset-password"
+    assert not parsed_url.query
+    extracted = parse_qs(parsed_url.fragment).get("token", [])
+    assert len(extracted) == 1
+    token = extracted[0]
+    with get_session_factory()() as db:
+        reset = db.get(PasswordResetToken, hash_token(token))
+        assert reset is not None
+        assert db.get(PasswordResetToken, token) is None
+
+    payload = {
+        "token": token,
+        "new_password": "reset-password-roundtrip-123",
+        "confirm_password": "reset-password-roundtrip-123",
+    }
+    completed = client.post("/auth/password-reset/confirm", json=payload)
+    assert completed.status_code == 200
+    with get_session_factory()() as db:
+        user = db.scalar(select(User).where(User.email == "test@example.com"))
+        assert user.password_hash.startswith("$argon2")
+    reused = client.post("/auth/password-reset/confirm", json=payload)
+    assert reused.status_code == 400
+
+
+def test_real_email_button_frontend_payload_resets_password_end_to_end(client, fresh_client, monkeypatch):
+    import json
+    import re
+    import subprocess
+    from html.parser import HTMLParser
+    from pathlib import Path
+    from urllib.parse import urlsplit
+
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("FRONTEND_URL", "http://testserver")
+    monkeypatch.setenv("SMTP_HOST", "127.0.0.1")
+    monkeypatch.setenv("SMTP_PORT", "1025")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "security@churnguard.local")
+    monkeypatch.setenv("SMTP_STARTTLS", "false")
+    monkeypatch.setenv("SMTP_USE_TLS", "false")
+    for key in ("EMAIL_HOST", "EMAIL_FROM", "EMAIL_PORT"):
+        monkeypatch.delenv(key, raising=False)
+
+    delivered_messages = []
+
+    async def capture_smtp(message, **_kwargs):
+        delivered_messages.append(message)
+
+    monkeypatch.setattr("app.auth.mailer.aiosmtplib.send", capture_smtp)
+    response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    assert response.status_code == 200
+    assert len(delivered_messages) == 1
+
+    class AnchorParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.hrefs = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "a":
+                self.hrefs.extend(value for name, value in attrs if name == "href")
+
+    html = delivered_messages[0].get_body(preferencelist=("html",)).get_content()
+    plain = delivered_messages[0].get_body(preferencelist=("plain",)).get_content()
+    parser = AnchorParser()
+    parser.feed(html)
+    button_urls = [href for href in parser.hrefs if "/reset-password#" in href]
+    fallback_match = re.search(r"(https?://[^\s<>]+/reset-password#token=[^\s<>]+)", plain)
+    assert len(button_urls) == 2
+    assert fallback_match is not None
+    button_and_fallback_urls_match = all(href == fallback_match.group(1) for href in button_urls)
+    assert button_and_fallback_urls_match
+
+    harness = Path(__file__).with_name("frontend_reset_submit.js")
+    extracted = subprocess.run(
+        ["node", str(harness), "--test-handoff"],
+        input=button_urls[0],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    assert extracted.returncode == 0
+    browser_request = json.loads(extracted.stdout)
+    parsed_api = urlsplit(browser_request["requestUrl"])
+    assert parsed_api.path == "/auth/password-reset/confirm"
+    assert browser_request["historyUrl"] == "/reset-password"
+    payload_has_token = isinstance(browser_request["testRequestBody"].get("token"), str)
+    assert payload_has_token
+
+    with get_session_factory()() as db:
+        token_matches_stored_hash = db.get(
+            PasswordResetToken,
+            hash_token(browser_request["testRequestBody"]["token"]),
+        ) is not None
+    assert token_matches_stored_hash
+
+    api_response = client.post(parsed_api.path, json=browser_request["testRequestBody"])
+    assert api_response.status_code == 200
+    reused_response = client.post(parsed_api.path, json=browser_request["testRequestBody"])
+    assert reused_response.status_code == 400
+    login = fresh_client.post("/auth/login", json={
+        "email": "test@example.com",
+        "password": "e2e-new-password-123",
+    })
+    assert login.status_code == 200
+
+
+def test_new_reset_request_keeps_older_links_valid_until_one_reset_succeeds(client, monkeypatch):
+    sent = []
+
+    async def capture_email(_email, reset_url):
+        sent.append(reset_url)
+        return True
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", capture_email)
+    for _ in range(2):
+        response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+        assert response.status_code == 200
+    older = parse_qs(urlsplit(sent[0]).fragment)["token"][0]
+    newer = parse_qs(urlsplit(sent[1]).fragment)["token"][0]
+    with get_session_factory()() as db:
+        assert db.get(PasswordResetToken, hash_token(older)) is not None
+        assert db.get(PasswordResetToken, hash_token(newer)) is not None
+    completed = client.post("/auth/password-reset/confirm", json={
+        "token": older,
+        "new_password": "reset-password-roundtrip-123",
+        "confirm_password": "reset-password-roundtrip-123",
+    })
+    assert completed.status_code == 200
+    rejected_newer = client.post("/auth/password-reset/confirm", json={
+        "token": newer,
+        "new_password": "reset-password-roundtrip-456",
+        "confirm_password": "reset-password-roundtrip-456",
+    })
+    assert rejected_newer.status_code == 400
+
+
+def test_failed_newer_email_preserves_an_older_delivered_link(client, monkeypatch):
+    sent = []
+    results = iter([True, False])
+
+    async def delivery_result(_email, reset_url):
+        sent.append(reset_url)
+        return next(results)
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", delivery_result)
+    for _ in range(2):
+        response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+        assert response.status_code == 200
+    older = parse_qs(urlsplit(sent[0]).fragment)["token"][0]
+    failed_newer = parse_qs(urlsplit(sent[1]).fragment)["token"][0]
+    with get_session_factory()() as db:
+        assert db.get(PasswordResetToken, hash_token(older)) is not None
+        assert db.get(PasswordResetToken, hash_token(failed_newer)) is None
+    accepted = client.post("/auth/password-reset/confirm", json={
+        "token": older,
+        "new_password": "reset-password-roundtrip-789",
+        "confirm_password": "reset-password-roundtrip-789",
+    })
+    assert accepted.status_code == 200
+
+
+def test_reset_token_is_never_in_api_or_rendered_html_even_when_legacy_flag_is_true(client, monkeypatch):
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("AUTH_EXPOSE_RESET_TOKEN", "true")
+    sent = []
+
+    async def capture(email, url):
+        sent.append((email, url))
+        return True
+
+    monkeypatch.setattr("app.auth.routes.send_password_reset", capture)
+    response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    token = sent[0][1].split("token=", 1)[1]
+    assert response.status_code == 200
+    assert token not in response.text
+    assert token not in client.get("/forgot-password").text
+    assert token not in client.get("/reset-password").text
+
+
+def test_email_sender_builds_html_and_plain_text_and_sends_to_account(monkeypatch):
+    import asyncio
+    from app.auth.mailer import send_password_reset
+
+    monkeypatch.delenv("EMAIL_HOST", raising=False)
+    monkeypatch.delenv("EMAIL_PORT", raising=False)
+    monkeypatch.delenv("EMAIL_USERNAME", raising=False)
+    monkeypatch.delenv("EMAIL_PASSWORD", raising=False)
+    monkeypatch.delenv("EMAIL_FROM", raising=False)
+    monkeypatch.setenv("SMTP_HOST", "smtp.example")
+    monkeypatch.setenv("SMTP_PORT", "1025")
+    monkeypatch.setenv("SMTP_USERNAME", "smtp-user")
+    monkeypatch.setenv("SMTP_PASSWORD", "smtp-secret")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "security@churnguard.example")
+    monkeypatch.delenv("EMAIL_PORT", raising=False)
+    messages = []
+
+    async def fake_smtp(message, **kwargs):
+        messages.append((message, kwargs))
+
+    monkeypatch.setattr("app.auth.mailer.aiosmtplib.send", fake_smtp)
+    url = "https://churnguard.example/reset-password#token=secret-token"
+    assert asyncio.run(send_password_reset("registered@example.com", url)) is True
+    message, kwargs = messages[0]
+    assert message["To"] == "registered@example.com"
+    assert message.get_body(preferencelist=("plain",)).get_content().find(url) >= 0
+    html = message.get_body(preferencelist=("html",)).get_content()
+    assert "Reset password" in html and "expires in 30 minutes" in html
+    assert "ignore this email" in html
+    assert "secret-token" in html
+    assert kwargs["hostname"] == "smtp.example"
+    assert kwargs["port"] == 1025
+
+
+def test_development_smtp_diagnostic_redacts_sensitive_exception_text(monkeypatch, caplog):
+    import asyncio
+    from app.auth.mailer import send_password_reset
+
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.delenv("EMAIL_HOST", raising=False)
+    monkeypatch.delenv("EMAIL_FROM", raising=False)
+    monkeypatch.setenv("SMTP_HOST", "127.0.0.1")
+    monkeypatch.setenv("SMTP_PORT", "1025")
+    monkeypatch.setenv("SMTP_FROM_EMAIL", "security@churnguard.local")
+    monkeypatch.setenv("SMTP_PASSWORD", "private-smtp-password")
+    monkeypatch.setenv("SMTP_USERNAME", "private-smtp-user")
+    caplog.set_level("INFO", logger="app.auth.mailer")
+    recipient = "private-recipient@example.com"
+    reset_url = "http://localhost/reset-password#token=private-reset-token"
+
+    async def failing_smtp(_message, **_kwargs):
+        raise RuntimeError(
+            f"recipient={recipient} password=private-smtp-password "
+            f"username=private-smtp-user token=private-reset-token url={reset_url}"
+        )
+
+    monkeypatch.setattr("app.auth.mailer.aiosmtplib.send", failing_smtp)
+    assert asyncio.run(send_password_reset(recipient, reset_url)) is False
+    assert "exception=RuntimeError" in caplog.text
+    assert "host=127.0.0.1 port=1025" in caplog.text
+    for secret in (recipient, "private-smtp-password", "private-smtp-user", "private-reset-token", reset_url):
+        assert secret not in caplog.text
 
 
 def test_history_is_scoped_to_owner_and_delete_is_owner_checked(client, fresh_client):

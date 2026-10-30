@@ -25,3 +25,26 @@ htmlcov/
 
 # Additional local backup files
 *.pre_csv_backup
+
+# Local Mailpit executable and downloaded archive
+/mailpit
+/mailpit.tar.gz
+
+# Local databases and private credentials
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+*.tokens
+/.secrets/
+/secrets/
+
+# Local secret files
+secret_key.txt

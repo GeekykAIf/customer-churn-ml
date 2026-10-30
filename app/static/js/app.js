@@ -41,6 +41,7 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             await authFetch("/auth/logout", { method: "POST" });
         } finally {
+            try { window.sessionStorage.removeItem("churnguard-current-csv-analysis"); } catch (error) {}
             window.location.assign("/");
         }
     });
@@ -51,6 +52,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const menuButton = document.getElementById("mobile-menu");
     const sidebar = document.getElementById("sidebar");
+    const sidebarBackdrop = document.getElementById("sidebar-backdrop");
 
     const form = document.getElementById("prediction-form");
     const predictButton = document.getElementById("predict-button");
@@ -116,9 +118,29 @@ document.addEventListener("DOMContentLoaded", () => {
        MOBILE NAVIGATION
     -------------------------------------------------- */
 
+    function closeMobileNavigation(returnFocus = false) {
+        sidebar?.classList.remove("open");
+        if (menuButton) menuButton.setAttribute("aria-expanded", "false");
+        if (sidebarBackdrop) sidebarBackdrop.hidden = true;
+        if (returnFocus) menuButton?.focus();
+    }
+
     menuButton?.addEventListener("click", () => {
-        const isOpen = sidebar.classList.toggle("open");
+        const isOpen = !sidebar?.classList.contains("open");
+        sidebar?.classList.toggle("open", isOpen);
         menuButton.setAttribute("aria-expanded", String(isOpen));
+        if (sidebarBackdrop) sidebarBackdrop.hidden = !isOpen;
+        if (isOpen) sidebar?.querySelector(".nav-item")?.focus();
+    });
+
+    sidebarBackdrop?.addEventListener("click", () => closeMobileNavigation(true));
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && sidebar?.classList.contains("open")) {
+            closeMobileNavigation(true);
+        }
+    });
+    window.matchMedia("(min-width: 1024px)").addEventListener?.("change", (event) => {
+        if (event.matches) closeMobileNavigation();
     });
 
     document.querySelectorAll(".nav-item").forEach((link) => {
@@ -127,8 +149,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 item.classList.toggle("active", item === link);
             });
 
-            sidebar?.classList.remove("open");
-            menuButton?.setAttribute("aria-expanded", "false");
+            closeMobileNavigation();
         });
     });
 
@@ -949,158 +970,42 @@ document.addEventListener("DOMContentLoaded", () => {
     const csvResults = document.getElementById("csv-results");
     const csvSummary = document.getElementById("csv-summary");
     const csvResultsBody = document.getElementById("csv-results-body");
-
     const csvCharts = document.getElementById("csv-charts");
+    const csvReturnCurrent = document.getElementById("csv-return-current");
+    const csvTitle = document.getElementById("csv-results-title");
+    const csvView = window.createCsvAnalysisView({
+        document,
+        root,
+        plotly: window.Plotly,
+        storage: window.sessionStorage,
+        elements: {
+            summary: csvSummary,
+            resultsBody: csvResultsBody,
+            results: csvResults,
+            downloadButton: csvDownloadButton,
+            charts: csvCharts,
+            churnChart: document.getElementById("churn-breakdown-chart"),
+            riskChart: document.getElementById("risk-distribution-chart"),
+            probabilityChart: document.getElementById("probability-distribution-chart"),
+            title: csvTitle,
+            returnCurrentButton: csvReturnCurrent,
+        },
+    });
+    let latestCsvResults = [];
+    csvView.restoreCurrent();
+    csvReturnCurrent?.addEventListener("click", () => csvView.showCurrent());
 
-    function renderCsvCharts(results) {
-        if (!csvCharts || !window.Plotly || !results.length) {
-            return;
-        }
-
-        const isDark = root.dataset.theme === "dark";
-        const textColor = isDark ? "#edf1fa" : "#172033";
-        const gridColor = isDark ? "#30384b" : "#e1e6f0";
-        const backgroundColor = isDark ? "#191f30" : "#ffffff";
-
-        const predictions = {
-            "Churn": results.filter(
-                (item) => item.prediction === "Churn"
-            ).length,
-            "No Churn": results.filter(
-                (item) => item.prediction === "No Churn"
-            ).length
-        };
-
-        const risks = {
-            "Low": results.filter(
-                (item) => item.risk_level === "Low"
-            ).length,
-            "Medium": results.filter(
-                (item) => item.risk_level === "Medium"
-            ).length,
-            "High": results.filter(
-                (item) => item.risk_level === "High"
-            ).length
-        };
-
-        const probabilities = results
-            .map((item) => Number(item.churn_probability) * 100)
-            .filter((value) => Number.isFinite(value));
-
-        const commonLayout = {
-            autosize: true,
-            paper_bgcolor: backgroundColor,
-            plot_bgcolor: backgroundColor,
-            font: {
-                color: textColor,
-                family: "Arial, sans-serif"
-            },
-            margin: { t: 20, r: 20, b: 45, l: 45 },
-            legend: { orientation: "h", y: -0.15 }
-        };
-
-        const config = {
-            responsive: true,
-            displaylogo: false
-        };
-
-        const breakdownElement =
-            document.getElementById("churn-breakdown-chart");
-
-        const riskElement =
-            document.getElementById("risk-distribution-chart");
-
-        const probabilityElement =
-            document.getElementById("probability-distribution-chart");
-
-        const plots = [
-            Plotly.react(
-                breakdownElement,
-                [{
-                    type: "pie",
-                    labels: Object.keys(predictions),
-                    values: Object.values(predictions),
-                    hole: 0.55,
-                    textinfo: "label+percent",
-                    hovertemplate:
-                        "%{label}: %{value} customers<extra></extra>"
-                }],
-                {
-                    ...commonLayout,
-                    showlegend: true
-                },
-                config
-            ),
-
-            Plotly.react(
-                riskElement,
-                [{
-                    type: "bar",
-                    x: Object.keys(risks),
-                    y: Object.values(risks),
-                    marker: {
-                        color: ["#16a580", "#e99a35", "#e05268"]
-                    },
-                    hovertemplate:
-                        "%{x}: %{y} customers<extra></extra>"
-                }],
-                {
-                    ...commonLayout,
-                    xaxis: {
-                        title: "Risk level",
-                        color: textColor
-                    },
-                    yaxis: {
-                        title: "Customers",
-                        color: textColor,
-                        gridcolor: gridColor,
-                        rangemode: "tozero"
-                    }
-                },
-                config
-            ),
-
-            Plotly.react(
-                probabilityElement,
-                [{
-                    type: "histogram",
-                    x: probabilities,
-                    nbinsx: 15,
-                    marker: {
-                        color: isDark ? "#938bff" : "#635bdb"
-                    },
-                    hovertemplate:
-                        "Probability: %{x:.1f}%<br>" +
-                        "Customers: %{y}<extra></extra>"
-                }],
-                {
-                    ...commonLayout,
-                    xaxis: {
-                        title: "Predicted churn probability (%)",
-                        range: [0, 100],
-                        color: textColor,
-                        gridcolor: gridColor
-                    },
-                    yaxis: {
-                        title: "Customers",
-                        color: textColor,
-                        gridcolor: gridColor,
-                        rangemode: "tozero"
-                    }
-                },
-                config
-            )
-        ];
-
-        csvCharts.hidden = false;
-
-        Promise.all(plots).catch((error) => {
-            console.error("Unable to render CSV charts:", error);
-        });
+    const requestedAnalysis = new URLSearchParams(window.location.search).get("analysis");
+    if (requestedAnalysis) {
+        authFetch(`/auth/history/${encodeURIComponent(requestedAnalysis)}`)
+            .then(async (response) => {
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || "Historical analysis could not be loaded.");
+                csvView.showHistorical(data);
+            })
+            .catch((error) => { csvStatus.textContent = error.message; });
     }
 
-
-    let latestCsvResults = [];
     let validatedCsvFingerprint = null;
 
     async function csvFileFingerprint(file) {
@@ -1114,9 +1019,7 @@ document.addEventListener("DOMContentLoaded", () => {
     csvFileInput?.addEventListener("change", () => {
         validatedCsvFingerprint = null;
         csvSubmitLabel.textContent = "Validate CSV";
-        csvStatus.textContent = "";
-        csvResults.hidden = true;
-        csvDownloadButton.hidden = true;
+        csvStatus.textContent = csvResults.hidden ? "" : "Current analysis is retained while you prepare another CSV.";
     });
 
     if (csvForm) {
@@ -1198,59 +1101,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 }
 
                 latestCsvResults = data.results || [];
-
-                renderCsvCharts(latestCsvResults);
-
-                const summaryItems = [
-                    ["Rows processed", data.rows_processed],
-                    ["Predicted churn", data.summary.predicted_churn],
-                    ["High risk", data.summary.high_risk],
-                    ["Medium risk", data.summary.medium_risk],
-                    ["Low risk", data.summary.low_risk]
-                ];
-
-                summaryItems.forEach(([label, value]) => {
-                    const card = document.createElement("article");
-                    card.className = "metric-card";
-
-                    const heading = document.createElement("div");
-                    heading.className = "metric-label";
-                    heading.textContent = label;
-
-                    const number = document.createElement("strong");
-                    number.className = "metric-value";
-                    number.textContent = String(value);
-
-                    card.append(heading, number);
-                    csvSummary.appendChild(card);
-                });
-
-                latestCsvResults.forEach((item) => {
-                    const row = document.createElement("tr");
-
-
-		const values = [
-			item.customerID ?? item.row_number ?? "—",
-			item.prediction,
-			`${(Number(item.churn_probability) * 100).toFixed(2)}%`,
-			item.risk_level,
-			item.actual_Churn ?? "—",
-			Array.isArray(item.retention_recommendations)
-		        ? item.retention_recommendations.join(" ")
-		: "No recommendations available"
-			];
-
-                    values.forEach((value) => {
-                        const cell = document.createElement("td");
-                        cell.textContent = String(value);
-                        row.appendChild(cell);
-                    });
-
-                    csvResultsBody.appendChild(row);
-                });
-
-                csvResults.hidden = false;
-                csvDownloadButton.hidden = latestCsvResults.length === 0;
+                csvView.setCurrent(data);
                 csvStatus.textContent =
                     `Successfully analyzed ${data.rows_processed} customers.`;
 
@@ -1263,6 +1114,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         csvDownloadButton.addEventListener("click", () => {
+            latestCsvResults = csvView.getVisibleResults();
             if (!latestCsvResults.length) {
                 return;
             }
