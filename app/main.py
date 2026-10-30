@@ -71,7 +71,27 @@ app.mount(
 
 @app.exception_handler(SQLAlchemyError)
 async def database_error_handler(_request: Request, _exc: SQLAlchemyError):
-    return JSONResponse(status_code=503, content={"detail": "Authentication storage is temporarily unavailable."})
+    original = getattr(_exc, "orig", None)
+
+    sqlstate = (
+        getattr(original, "sqlstate", None)
+        or getattr(original, "pgcode", None)
+    )
+
+    logger.error(
+        "Authentication database operation failed: "
+        "sqlalchemy_error=%s driver_error=%s sqlstate=%s",
+        type(_exc).__name__,
+        type(original).__name__ if original else "None",
+        sqlstate or "unavailable",
+    )
+
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "Authentication storage is temporarily unavailable."
+        },
+    )
 
 # Telco customer input schema expected by the trained pipeline.
 NUMERIC_COLUMNS = ["tenure", "MonthlyCharges", "TotalCharges"]
