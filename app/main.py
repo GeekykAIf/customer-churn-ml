@@ -8,6 +8,7 @@ import logging
 import os
 from urllib.parse import urlsplit
 
+import traceback
 import joblib
 import numpy as np
 import pandas as pd
@@ -77,13 +78,18 @@ async def database_error_handler(_request: Request, _exc: SQLAlchemyError):
         getattr(original, "sqlstate", None)
         or getattr(original, "pgcode", None)
     )
+    frames = [
+        (frame.name, os.path.basename(frame.filename), frame.lineno)
+        for frame in traceback.extract_tb(_exc.__traceback__)[-8:]
+    ]
 
     logger.error(
         "Authentication database operation failed: "
-        "sqlalchemy_error=%s driver_error=%s sqlstate=%s",
+        "sqlalchemy_error=%s driver_error=%s sqlstate=%s frames=%s",
         type(_exc).__name__,
         type(original).__name__ if original else "None",
         sqlstate or "unavailable",
+        frames,
     )
 
     return JSONResponse(
