@@ -259,6 +259,15 @@ def test_auth_pages_include_reset_controls_and_api_configuration(client, monkeyp
     assert "Continue to password reset" not in client.get("/static/js/auth.js").text
 
 
+def test_auth_page_branding_and_theme_control_are_separate(client):
+    page = client.get("/login")
+    assert page.status_code == 200
+    assert '<div class="auth-card-actions">' in page.text
+    assert page.text.index('id="theme-toggle"') < page.text.index('class="brand-copy"')
+    assert "Customer intelligence" in page.text
+    assert 'class="brand-logo">C' not in page.text
+
+
 @pytest.mark.parametrize("backend_url", ["__BACKEND_URL__", "null", "not a url", "https://api.example/path"])
 def test_invalid_backend_base_falls_back_to_same_origin(client, monkeypatch, backend_url):
     monkeypatch.setenv("BACKEND_URL", backend_url)
@@ -344,6 +353,24 @@ def test_reset_rate_limit_prevents_mailer_call(client, monkeypatch, caplog, ip_a
     assert called == []
     assert f"reason={expected_reason}" in caplog.text
     assert "test@example.com" not in caplog.text
+
+
+def test_password_reset_uses_separate_ip_and_email_limits(client, monkeypatch):
+    from app.auth import routes
+
+    calls = []
+
+    def record_limit(db, scope, limit, window_seconds):
+        calls.append((scope, limit, window_seconds))
+        return True
+
+    monkeypatch.setattr(routes, "check_rate_limit", record_limit)
+    response = client.post("/auth/password-reset/request", json={"email": "test@example.com"})
+    assert response.status_code == 200
+    assert calls == [
+        ("reset:ip:testclient", 10, 3600),
+        ("reset:email:test@example.com", 7, 3600),
+    ]
 
 
 def test_local_rate_limit_tool_clears_only_reset_email_and_loopback_buckets(monkeypatch):

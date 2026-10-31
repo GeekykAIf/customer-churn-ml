@@ -216,7 +216,7 @@ async def request_password_reset(payload: ResetRequest, request: Request, db: Se
     if not ip_allowed:
         _reset_diagnostic("blocked", reason="ip_rate_limit")
         return generic
-    email_allowed = check_rate_limit(db, f"reset:email:{email}", 3, 3600)
+    email_allowed = check_rate_limit(db, f"reset:email:{email}", 7, 3600)
     _reset_diagnostic("email_rate_limit", allowed=email_allowed)
     if not email_allowed:
         _reset_diagnostic("blocked", reason="email_rate_limit")
