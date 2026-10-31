@@ -175,28 +175,10 @@ svg {
 .brand {
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 0;
 
     margin: 0 0 35px;
     padding: 0 5px;
-}
-
-.brand-logo {
-    display: grid;
-    flex: 0 0 43px;
-    place-items: center;
-
-    width: 43px;
-    height: 43px;
-
-    border-radius: 14px;
-    background: linear-gradient(140deg, #8177ff, #5748d5);
-    color: #ffffff;
-
-    font-size: 24px;
-    font-weight: 850;
-
-    box-shadow: 0 7px 16px rgba(99, 91, 219, 0.24);
 }
 
 .brand-copy {
