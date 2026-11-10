@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 
-const source = fs.readFileSync(path.join(__dirname, "../app/static/js/auth.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../frontend/assets/js/auth.js"), "utf8");
 
 async function submitAuthForm({ configuredBase, resetLink } = {}) {
     const elements = new Map();

@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const link = fs.readFileSync(0, "utf8").trim();
 const parsedLink = new URL(link);
-const source = fs.readFileSync(path.join(__dirname, "../app/static/js/auth.js"), "utf8");
+const source = fs.readFileSync(path.join(__dirname, "../frontend/assets/js/auth.js"), "utf8");
 const elements = new Map();
 const listeners = new Map();
 

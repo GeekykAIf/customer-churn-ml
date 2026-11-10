@@ -57,15 +57,15 @@ if _allowed_frontend_origin:
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 MODEL_PATH = PROJECT_ROOT / "models" / "xgboost_churn_pipeline.joblib"
-HTML_PATH = PROJECT_ROOT / "app" / "templates" / "index.html"
-LANDING_PATH = PROJECT_ROOT / "app" / "templates" / "landing.html"
-AUTH_PAGE_PATH = PROJECT_ROOT / "app" / "templates" / "auth.html"
-ACCOUNT_PAGE_PATH = PROJECT_ROOT / "app" / "templates" / "account.html"
+HTML_PATH = PROJECT_ROOT / "frontend" / "pages" / "index.html"
+LANDING_PATH = PROJECT_ROOT / "frontend" / "pages" / "landing.html"
+AUTH_PAGE_PATH = PROJECT_ROOT / "frontend" / "pages" / "auth.html"
+ACCOUNT_PAGE_PATH = PROJECT_ROOT / "frontend" / "pages" / "account.html"
 METRICS_PATH = PROJECT_ROOT / "reports" / "model_comparison.csv"
 
 app.mount(
     "/static",
-    StaticFiles(directory=PROJECT_ROOT / "app" / "static"),
+    StaticFiles(directory=PROJECT_ROOT / "frontend" / "assets"),
     name="static",
 )
 

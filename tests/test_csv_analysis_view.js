@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const createCsvAnalysisView = require("../app/static/js/csv-analysis-view.js");
+const createCsvAnalysisView = require("../frontend/assets/js/csv-analysis-view.js");
 
 function node() {
     return {
