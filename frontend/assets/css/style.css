@@ -262,47 +262,6 @@ svg {
     min-height: 35px;
 }
 
-.sidebar-model {
-    margin-bottom: 17px;
-    padding: 14px;
-
-    border: 1px solid var(--border);
-    border-radius: 13px;
-    background: var(--surface-soft);
-}
-
-.sidebar-model .model-status-dot {
-    display: inline-block;
-
-    width: 7px;
-    height: 7px;
-    margin-right: 7px;
-
-    border-radius: 50%;
-    background: var(--green);
-}
-
-.sidebar-model .status-check {
-    float: right;
-    color: var(--green);
-    font-weight: 800;
-}
-
-.sidebar-model strong,
-.sidebar-model small {
-    display: block;
-}
-
-.sidebar-model strong {
-    margin-top: 7px;
-    font-size: 11px;
-}
-
-.sidebar-model small {
-    color: var(--text-muted);
-    font-size: 10px;
-}
-
 .sidebar-footer {
     display: flex;
     justify-content: space-between;
