@@ -55,12 +55,16 @@ if _allowed_frontend_origin:
         allow_headers=["Content-Type", "X-CSRF-Token"],
     )
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = BACKEND_ROOT.parent
+
 MODEL_PATH = PROJECT_ROOT / "models" / "xgboost_churn_pipeline.joblib"
+
 HTML_PATH = PROJECT_ROOT / "frontend" / "pages" / "index.html"
 LANDING_PATH = PROJECT_ROOT / "frontend" / "pages" / "landing.html"
 AUTH_PAGE_PATH = PROJECT_ROOT / "frontend" / "pages" / "auth.html"
 ACCOUNT_PAGE_PATH = PROJECT_ROOT / "frontend" / "pages" / "account.html"
+
 METRICS_PATH = PROJECT_ROOT / "reports" / "model_comparison.csv"
 
 app.mount(

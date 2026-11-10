@@ -238,7 +238,7 @@ source venv/bin/activate
 ### 3. Start the FastAPI server
 
 ```bash
-uvicorn app.main:app --reload
+PYTHONPATH=backend uvicorn app.main:app --reload
 ```
 
 ### 4. Open the application
@@ -259,26 +259,34 @@ venv/bin/python -m pytest -q
 
 ```text
 customer-churn-ml/
-├── app/
-│   ├── main.py
-│   ├── templates/
-│   └── static/
+├── frontend/
+│   ├── pages/
+│   │   ├── index.html
+│   │   ├── landing.html
+│   │   ├── auth.html
+│   │   └── account.html
+│   └── assets/
+│       ├── css/
+│       ├── js/
+│       └── images/
+├── backend/
+│   ├── app/
+│   │   ├── auth/
+│   │   └── main.py
+│   ├── alembic/
+│   │   └── versions/
+│   ├── alembic.ini
+│   └── requirements.txt
 ├── data/
-│   └── telco_customer_churn.csv
-├── figures/
 ├── models/
-│   └── xgboost_churn_pipeline.joblib
-├── notebooks/
 ├── reports/
+├── notebooks/
+├── figures/
 ├── docs/
 ├── scripts/
 ├── test_data/
-│   ├── churn_test.csv
-│   ├── churn_test_2.csv
-│   ├── churn_test_100.csv
-│   └── churnguard_sample_with_actual_churn.csv
 ├── tests/
-├── venv/
+├── pytest.ini
 └── README.md
 ```
 
@@ -332,7 +340,17 @@ Alembic migrations create these tables; the application never creates production
 - `prediction_records`: run foreign key, label, churn probability, risk class, and limited recommendation text. No uploaded CSV, feature values, customer IDs, or supplied `Churn` labels are retained.
 - `auth_rate_limits`: hashed IP/email scope, window start, and hit count. Raw IP and email rate-limit keys are not stored.
 
-Configure `DATABASE_URL` with a PostgreSQL URL (the `postgres://` and `postgresql://` schemes are normalized to psycopg 3). To apply migrations, run `alembic upgrade head`. Inspect the current revision with `alembic current`. Before a production rollback, take and verify a database backup; `alembic downgrade -1` removes the objects in the selected migration and can delete account/session/history data. The initial migration can be fully reversed with `alembic downgrade base`.
+Configure DATABASE_URL with a PostgreSQL URL (the postgres:// and postgresql:// schemes are normalized to psycopg 3).
+
+From the repository root, apply migrations using:
+
+PYTHONPATH=backend alembic -c backend/alembic.ini upgrade head
+
+Inspect the current revision using:
+
+PYTHONPATH=backend alembic -c backend/alembic.ini current
+
+Before a production rollback, take and verify a database backup. A downgrade can delete account, session, and prediction-history data.
 
 ### Environment configuration
 
@@ -364,14 +382,43 @@ Provision a local PostgreSQL database and user, then configure `.env` with that 
 
 ```bash
 source venv/bin/activate
-pip install -r requirements.txt
+
+# Install backend dependencies
+pip install -r backend/requirements.txt
+
+# Load environment variables
 set -a
 source .env
 set +a
-alembic upgrade head
-uvicorn app.main:app --reload
+
+# Apply database migrations
+PYTHONPATH=backend alembic -c backend/alembic.ini upgrade head
+
+# Start FastAPI
+PYTHONPATH=backend uvicorn app.main:app --reload
 ```
 
 Open `http://127.0.0.1:8000/`, choose **Create an account**, and sign in. History is associated with the authenticated user, paginated, and deletable by that user. Each run stores only prediction outputs and limited recommendations. History remains until that user deletes it or the database retention policy is applied; there is no automatic history-expiration job yet. If prediction succeeds but the history transaction fails, ChurnGuard returns HTTP 503 and does not report a successful response.
 
 Run automated tests with `venv/bin/python -m pytest -q`. The test suite uses an isolated in-memory SQLite database and mocked email delivery. For deployment, configure PostgreSQL, secrets, an HTTPS `FRONTEND_URL`, and a verified SMTP provider in the service environment, then apply Alembic migrations as a deliberate release step.
+
+
+### Render deployment
+
+Keep the Render Root Directory empty so the repository root remains the deployment context.
+
+**Build Command:**
+
+```bash
+pip install -r backend/requirements.txt
+```
+
+**Start Command:**
+
+```bash
+uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port $PORT
+```
+
+Configure the required environment variables in the Render dashboard. These include `DATABASE_URL`, `AUTH_SECRET_KEY`, `APP_ENV`, `FRONTEND_URL`, and the SMTP settings required for password-reset email delivery.
+
+Apply Alembic database migrations as a deliberate release step before relying on the updated application.
