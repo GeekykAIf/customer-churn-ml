@@ -280,15 +280,6 @@ customer-churn-ml/
 
 The structure above summarizes the principal project components; some directories may contain additional files.
 
-## Team
-
-| Member | Responsibility |
-|---|---|
-| Ronit Kumar Sinha | Data Understanding & EDA |
-| Nilanjan Dey | Data Preprocessing & Feature Engineering |
-| Akash Mitra | ML Modeling & Evaluation |
-| Archismita Palit | ML Integration & Backend |
-| Kaif Kamal | ML Analysis, Risk/Explanation, Frontend & Testing |
 
 ## Future Improvements
 
